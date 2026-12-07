@@ -22,7 +22,6 @@ function getStudentQualificationStatus(student) {
   
   try {
     // 确定当前是第几个赛季（上半年还是下半年）
-    const currentHalf = (game.week > game.yearWeeks) ? 1 : 0;
     
     // 获取所有比赛，按周数排序
     const sortedComps = (typeof competitions !== 'undefined' && Array.isArray(competitions)) 
@@ -32,9 +31,9 @@ function getStudentQualificationStatus(student) {
     // 找到下一场未进行的比赛
     let nextComp = null;
     for (let comp of sortedComps) {
-      if (comp.week > game.week) {
+      if (comp.week > game.week && !comp.open) {
         // 检查这场比赛是否已经完成
-        const key = `${currentHalf}_${comp.name}_${comp.week}`;
+        const key = game.competitionKey(comp);
         if (!game.completedCompetitions || !game.completedCompetitions.has(key)) {
           nextComp = comp;
           break;
@@ -67,7 +66,7 @@ function getStudentQualificationStatus(student) {
     const requiredComp = qualChain[nextComp.name];
     if (requiredComp) {
       // 检查学生是否在qualification集合中
-      const qualSet = game.qualification[currentHalf][requiredComp];
+      const qualSet = game.qualification[game.qualificationYear(nextComp.week)]?.[requiredComp];
       if (qualSet && (qualSet.has(student.name) || qualSet.has(student))) {
         result.hasQualification = true;
         result.html = `<span class="qualification-badge qualified" title="已晋级${nextComp.name}">✓ ${nextComp.name}</span>`;
@@ -339,8 +338,10 @@ function renderAll(){
   
   const date = game.getWeekDate();
   const dateLabel = date ? ` · ${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月${date.getUTCDate()}日当周` : '';
-  $('header-week').innerText = `第 ${currWeek()} 周${dateLabel}`;
-  const plannedWeeks = game.nationalTeamCompetitions.at(-1)?.week ?? game.seasonWeeks;
+  $('header-week').innerText = `第 ${currWeek()} 周${game.endless ? ` · 第 ${game.schoolYear() + 1} 学年` : ''}${dateLabel}`;
+  const plannedWeeks = game.endless ? '—' : game.nationalTeamCompetitions.at(-1)?.week ?? game.seasonWeeks;
+  $('annual-intake-settings').hidden = !game.endless;
+  if(game.endless && document.activeElement !== $('annual-intake')) $('annual-intake').value = game.annualIntake;
   $('info-season-weeks').textContent = plannedWeeks;
   $('footer-season-weeks').textContent = plannedWeeks;
   const challengeGoal = $('noip-challenge-goal');
@@ -348,8 +349,8 @@ function renderAll(){
   if(game.noipChallenge){
     challengeGoal.textContent = `NOIP 三周冲刺 · 目标 ${NOIP_CHALLENGE.minimumPasses} 人晋级，并保住全部 ${game.initial_students} 名队员。`;
   }
-  const {income, expense} = game.getWeeklyFinances();
-  $('info-week-finances').textContent = `本周拨款 +¥${income.toLocaleString()} · 开支 −¥${expense.toLocaleString()}`;
+  const {income, stipend, expense} = game.getWeeklyFinances();
+  $('info-week-finances').textContent = `本周拨款 +¥${income.toLocaleString()}（其中队员补助 ¥${stipend}） · 开支 −¥${expense.toLocaleString()}`;
   $('header-province').innerText = `省份: ${game.province_name} (${game.province_type})`;
   const headerBudgetEl = $('header-budget');
   if(headerBudgetEl) headerBudgetEl.innerText = `经费: ¥${game.budget}`;
@@ -430,6 +431,7 @@ function renderAll(){
   // 同步更新设施状态显示区域（只读）
   const displayEls = {
     'fac-computer-display': (game.facilities.computer > 0 ? 'mk' + game.facilities.computer : '无'),
+    'fac-student-dorm-display': game.facilities.dorm ? 'mk' + game.facilities.dorm : '无',
     'fac-library-display': (game.facilities.library > 0 ? 'mk' + game.facilities.library : '无'),
     'fac-ac-display': (game.facilities.ac > 0 ? 'mk' + game.facilities.ac : '无'),
     'fac-dorm-display': (game.facilities.fan > 0 ? 'mk' + game.facilities.fan : '无'),
@@ -473,6 +475,7 @@ function renderAll(){
       <div class="student-header">
         <div class="student-name">
           ${s.name}
+          ${game.endless ? `<span class="small muted">高${['一','二','三'][game.schoolYear() - (s.entryYear ?? 0)] || '一'}</span>` : ''}
           ${s.sick_weeks > 0 ? '<span class="warn" title="训练效率下降，压力累计加速" aria-label="训练效率下降，压力累计加速">[生病]</span>' : ''}
           ${hasTendency ? '<span class="warn">[退队倾向]</span>' : ''}
           ${qualificationInfo.html}
@@ -598,12 +601,11 @@ function renderAll(){
   const sortedComps = Array.isArray(competitions) ? competitions.slice().sort((a,b)=>a.week - b.week) : [];
   for (let comp of sortedComps) {
     if (comp.week === currWeek()) {
-      const half = (currWeek() > game.yearWeeks) ? 1 : 0;
-      const key = `${half}_${comp.name}_${comp.week}`;
+      const key = game.competitionKey(comp);
       if (!game.completedCompetitions || !game.completedCompetitions.has(key)) {
         compNow = comp;
+        break;
       }
-      break;
     }
   }
   const actionContainer = document.querySelector('.action-cards');
@@ -613,12 +615,19 @@ function renderAll(){
       compCard.className = 'action-card comp-highlight';
       compCard.id = 'comp-only-action'; compCard.setAttribute('role','button'); compCard.tabIndex = 0;
       compCard.innerHTML = `<div class="card-title">参加比赛【${compNow.name}】</div>`;
-      compCard.onclick = () => { 
-        if(typeof window.holdCompetitionModalNew === 'function'){
-          window.holdCompetitionModalNew(compNow);
-        } else {
-          holdCompetitionModal(compNow);
-        }
+      const enterContest = () => window.holdCompetitionModalNew(compNow);
+      compCard.onclick = () => {
+        if(!compNow.open){ enterContest(); return; }
+        showModal(`<h3>${compNow.name}</h3><p>开放赛，成绩可获得拨款，跳过后可以安排本周训练。</p>
+          <button class="btn btn-ghost" id="skip-open-contest">跳过</button>
+          <button class="btn" id="enter-open-contest">参赛</button>`);
+        $('enter-open-contest').onclick = () => { closeModal(); enterContest(); };
+        $('skip-open-contest').onclick = () => {
+          game.completedCompetitions.add(game.competitionKey(compNow));
+          saveGame(true);
+          closeModal();
+          renderAll();
+        };
       };
       const eventContainer = document.getElementById('event-cards-container');
       if(eventContainer && actionContainer.contains(eventContainer)){
@@ -721,15 +730,10 @@ function closeModal(){
 }
 
 function trainStudentsUI(){
-  // 从 game 对象读取本周的题目（在周推进时已选好）
-  // 如果没有本周题目（例如游戏刚开始），则现场选择
-  let tasks = game.weeklyTasks;
-  if (!tasks || !Array.isArray(tasks) || tasks.length === 0) {
-    const extraTasks = game.facilities.getLibraryExtraTasks();
-    tasks = selectRandomTasks(7 + extraTasks);
-    game.weeklyTasks = tasks;
-  }
-  
+  const tasks = getWeeklyTaskChoices(game);
+  const selectedList = TRAINING_LISTS.find(list => list.id === game.selectedTaskList) || TRAINING_LISTS[0];
+  const listOptions = TRAINING_LISTS.filter(list => game.unlockedTaskLists.includes(list.id))
+    .map(list => `<option value="${list.id}" ${list.id === selectedList.id ? 'selected' : ''}>${list.name} · ${list.min}–${list.max}</option>`).join('');
   const taskCards = tasks.map((task, idx) => {
     const boostStr = task.boosts.map(b => `${b.type}+${b.amount}`).join(' ');
     const diffTag = renderDifficultyTag(task.difficulty);
@@ -758,7 +762,10 @@ function trainStudentsUI(){
   `;
 
   showModal(`<h3>选择训练题目</h3>
-    <div class="small muted" style="margin-bottom:10px">从下方7道题目中选择一道进行训练。题目提升效果受学生能力与难度匹配度影响。</div>
+    <label for="training-list">题单</label>
+    <select id="training-list">${listOptions}</select>
+    <button class="btn btn-ghost" id="training-store">购买题单</button>
+    <p class="small muted">每个题单本周随机抽取 6 道题，切换题单可查看各自的题目。</p>
     <label class="block">可选题目</label>
     <div id="train-task-grid" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;overflow-x:auto;max-height:300px;overflow-y:auto;">${taskCards}</div>
     <div id="train-task-helper" class="small muted" style="margin-top:6px;display:none;color:#c53030;font-weight:700"></div>
@@ -768,6 +775,13 @@ function trainStudentsUI(){
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
       <button class="btn" id="train-confirm">开始训练（1周）</button>
     </div>`);
+
+  $('training-list').onchange = event => {
+    game.selectedTaskList = event.target.value;
+    saveGame(true);
+    trainStudentsUI();
+  };
+  $('training-store').onclick = trainingStoreUI;
 
   // 题目选择逻辑
   const tCards = Array.from(document.querySelectorAll('#train-task-grid .task-card'));
@@ -858,6 +872,7 @@ function trainStudentsUI(){
   slider.addEventListener('input', updateIntensityWarning);
   updateIntensityWarning();
 
+  $('train-confirm').disabled = !game.students.some(s => s.active !== false);
   $('train-confirm').onclick = () => {
     let taskBtn = document.querySelector('#train-task-grid .task-card.selected');
 
@@ -882,6 +897,57 @@ function trainStudentsUI(){
   };
 }
 
+function trainingStoreUI(){
+  const lists = TRAINING_LISTS.map(list => {
+    const owned = game.unlockedTaskLists.includes(list.id);
+    const cost = Math.round(list.price * COST_MULTIPLIER);
+    return `<li>${list.name} · 难度 ${list.min}–${list.max} · ${owned ? '已拥有' : `¥${cost.toLocaleString()}
+      <button class="btn training-buy" data-list="${list.id}" ${game.budget < cost ? 'disabled' : ''}>购买</button>`}</li>`;
+  }).join('');
+  showModal(`<h3>题单商店</h3><p>可用经费 ¥${Math.round(game.budget).toLocaleString()}</p><ul>${lists}</ul>
+    <button class="btn btn-ghost" id="training-return">返回训练</button>`);
+  $('training-return').onclick = trainStudentsUI;
+  for(const button of document.querySelectorAll('.training-buy')){
+    button.onclick = () => {
+      const list = TRAINING_LISTS.find(item => item.id === button.dataset.list);
+      if(!list || game.unlockedTaskLists.includes(list.id) || game.budget < list.price * COST_MULTIPLIER) return;
+      game.recordExpense(list.price, '购买题单');
+      game.unlockedTaskLists.push(list.id);
+      game.selectedTaskList = list.id;
+      getWeeklyTaskChoices(game);
+      saveGame(true);
+      renderAll();
+      trainStudentsUI();
+    };
+  }
+}
+
+function selfStudyUI(){
+  showModal(`<h3>自习（1 周）</h3>
+    <p>有效自习会让五类知识都增加少量。每名队员独立判定，划水则本周收益为 0。</p>
+    <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn" id="study-confirm">开始自习 · 免费</button>`);
+  $('study-confirm').onclick = () => {
+    closeModal();
+    runSelfStudy();
+  };
+}
+
+function schoolExchangeUI(){
+  const offer = getSchoolExchangeOffer();
+  const available = game.week >= (game.nextExchangeWeek || 1) && offer.active > 0;
+  showModal(`<h3>校际活动（1 周）</h3>
+    ${available ? '' : `<p>${offer.active ? `下次可在第 ${game.nextExchangeWeek} 周安排。` : '至少需要一名在队学生。'}</p>`}
+    <p>联合集训 · 和外校一起训练全队，费用 ¥${Math.round(offer.joint * COST_MULTIPLIER).toLocaleString()}。</p>
+    <button class="btn" id="exchange-joint" ${available && game.budget >= offer.joint * COST_MULTIPLIER ? '' : 'disabled'}>安排联合集训</button>
+    <p>接待外校学员 · 接待 ${offer.guests} 人，办班费用 ¥${Math.round(offer.host * COST_MULTIPLIER).toLocaleString()}，
+      每位客队学员每提升 1 点结算 ¥${offer.rate}，最高合计 ¥${(offer.guests * offer.cap * offer.rate).toLocaleString()}。</p>
+    <button class="btn" id="exchange-host" ${available && game.budget >= offer.host * COST_MULTIPLIER ? '' : 'disabled'}>接待客队</button>
+    <button class="btn btn-ghost" onclick="closeModal()">返回</button>`);
+  $('exchange-joint').onclick = () => { closeModal(); runSchoolExchange('joint'); };
+  $('exchange-host').onclick = () => { closeModal(); runSchoolExchange('host'); };
+}
+
 function holdMockContestUI(){
   const officialContestOptions = COMPETITION_SCHEDULE.map((comp, idx) => 
     `<option value="${idx}">${comp.name} (难度${comp.difficulty}, ${comp.numProblems}题)</option>`
@@ -894,7 +960,14 @@ function holdMockContestUI(){
   const active = game.students.filter(s => s.active !== false);
   let kpHtml = KP_OPTIONS.map(k=>`<label style="margin-right:8px"><input type="checkbox" class="kp-option" value="${k.name}"> ${k.name}</label>`).join("<br/>");
   
+  const practiceCost = () => {
+    if($('mock-purchase').value !== '1') return 0;
+    const def = COMPETITION_SCHEDULE[Number($('mock-difficulty').value)];
+    return MOCK_CONTEST_BASE_COST + def.numProblems * 320 + active.length * 140;
+  };
+
   showModal(`<h3>配置模拟赛（1周）</h3>
+    <p id="mock-cost" role="status"></p>
     <div><label class="block">比赛类型</label>
       <select id="mock-purchase">
         <option value="practice">OI 模拟（免费，4 道部分分题）</option>
@@ -930,6 +1003,9 @@ function holdMockContestUI(){
   
   function updateQuestions(){
     const isPurchased = $('mock-purchase').value === "1";
+    const cost = Math.round(practiceCost() * COST_MULTIPLIER);
+    $('mock-cost').textContent = cost ? `费用 ¥${cost.toLocaleString()}${game.budget < cost ? ' · 经费不足' : ''}` : '费用 ¥0';
+    $('mock-submit').disabled = !active.length || game.budget < cost;
     
     if($('mock-purchase').value === 'practice'){
       $('mock-difficulty-container').style.display = 'none';
@@ -1021,7 +1097,7 @@ function holdMockContestUI(){
     if($('mock-purchase').value === 'practice'){
       const ability = active.reduce((sum, student) => sum + student.getAbilityAvg(), 0) / Math.max(1, active.length);
       numProblems = 4;
-      difficultyConfig = { type: 'practice', difficulty: Math.round(ability * 3.1), name: 'OI 模拟', numProblems };
+      difficultyConfig = { type: 'practice', difficulty: Math.round(ability * 4.4), name: 'OI 模拟', numProblems };
       questionTagsArray = Array(numProblems).fill(null);
     } else if(isPurchased){
       const diffIdx = parseInt($('mock-difficulty').value);
@@ -1032,6 +1108,7 @@ function holdMockContestUI(){
         name: comp.name,
         numProblems: comp.numProblems,
         days: comp.days,
+        minutesPerDay: comp.minutesPerDay,
         subtasksPerProblem: comp.subtasksPerProblem
       };
       numProblems = comp.numProblems;
@@ -1073,14 +1150,13 @@ function holdMockContestUI(){
     
     const student = active[$('mock-coached-student').value];
     if(student) difficultyConfig.coaching = {student, strategy: $('mock-strategy').value};
+    const cost = practiceCost();
+    if(game.budget < cost * COST_MULTIPLIER || !active.length) return;
     closeModal();
     
     if(isPurchased){
-      let cost = uniformInt(MOCK_CONTEST_PURCHASE_MIN_COST, MOCK_CONTEST_PURCHASE_MAX_COST);
-      const adj = Math.round(cost * (game.getExpenseMultiplier ? game.getExpenseMultiplier() : 1));
-      if(game.budget < adj){ alert("经费不足，无法购买题目"); return; }
-      game.recordExpense(adj, '购买付费比赛题目');
-      log(`购买付费比赛题目（${difficultyConfig.name}）， ¥${adj}`);
+      const paid = game.recordExpense(cost, '购买付费比赛题目');
+      log(`购买付费比赛题目（${difficultyConfig.name}）， ¥${Math.round(paid)}`);
     } else {
       log(`参加${difficultyConfig.name}（免费）`);
     }
@@ -1512,7 +1588,7 @@ function renderEndSummary(){
       timelineHtml += `<div style="margin-top:8px;padding:12px;background:#f9f9f9;border-radius:8px">`;
       
       const competitions = typeof buildSeasonSchedule === 'function'
-        ? buildSeasonSchedule(o.seasonMode, o.nationalTeamCompetitions, o.noipChallenge)
+        ? buildSeasonSchedule(o.seasonMode, o.nationalTeamCompetitions, o.noipChallenge, week)
         : (typeof window !== 'undefined' && Array.isArray(window.competitions) && window.competitions.length > 0)
         ? window.competitions.slice().sort((a, b) => a.week - b.week)
         : [
@@ -1826,7 +1902,7 @@ function outingTrainingUI() {
       </div>
       
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <div>预计费用: <strong id="out-cost-preview">¥0</strong> <span id="out-talent-cost-text" style="font-size:12px;color:#666"></span></div>
+        <div>预计费用: <strong id="out-cost-preview">¥0</strong> <span id="out-cost-warning"></span> <span id="out-talent-cost-text" style="font-size:12px;color:#666"></span></div>
         <div style="font-size:12px;color:#666">费用与人数和声誉有关</div>
       </div>
       <div class="modal-actions" style="margin-top:8px">
@@ -1967,9 +2043,12 @@ function outingTrainingUI() {
       
       const selectedTalents = Array.from(document.querySelectorAll('#out-talent-grid .talent-card')).filter(c=>c.dataset.selected==='1').length || 0;
       const talentCost = selectedTalents * 12000;
-      const totalCost = baseCost + talentCost;
-      
-      document.getElementById('out-cost-preview').textContent = `¥${totalCost}`;
+      const totalCost = Math.round((baseCost + talentCost) * COST_MULTIPLIER);
+      const ratio = totalCost / Math.max(1, game.budget);
+      $('out-cost-preview').textContent = `¥${totalCost.toLocaleString()}`;
+      $('out-cost-warning').textContent = !selectedCount ? '请选择参训人员' : ratio > 1 ? '经费不足（未计天赋减免）'
+        : ratio >= 0.4 ? `偏贵 · 约占可用经费 ${Math.round(ratio * 100)}%` : `约占可用经费 ${Math.round(ratio * 100)}%`;
+      $('out-go').disabled = !selectedCount;
       const talentCostText = document.getElementById('out-talent-cost-text');
       if(talentCostText){
         if(selectedTalents > 0){
@@ -1991,8 +2070,7 @@ function outingTrainingUI() {
       const selectedTalents = Array.from(document.querySelectorAll('#out-talent-grid .talent-card')).filter(c=>c.dataset.selected==='1').map(c=>c.dataset.talent);
       
       closeModal();
-      outingTrainingWithSelection(d, p, selectedNames, selectedTalents);
-      safeWeeklyUpdate(1);
+      if(outingTrainingWithSelection(d, p, selectedNames, selectedTalents)) safeWeeklyUpdate(1);
       renderAll();
     };
 }

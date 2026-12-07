@@ -189,7 +189,7 @@ function getTrainingPressureChange(student, task, intensity, preview = false){
   const comfortFactor = 1 + Math.max(0, (50 - getStudentComfort(student)) / 100);
   const illness = student.sick_weeks > 0 ? 10 : 0;
   let amount = ((TRAINING_PRESSURE_BY_INTENSITY[intensity] + difficultyPressure) * multiplier
-    * comfortFactor * game.getWeatherFactor() + illness) * PRESSURE_INCREASE_MULTIPLIER;
+    * comfortFactor * game.getWeatherFactor() + illness) * game.facilities.getDormPressureMultiplier() * PRESSURE_INCREASE_MULTIPLIER;
 
   try{
     const effects = student.triggerTalents('pressure_change', {source: 'task_training', amount, task, intensity, preview}) || [];
@@ -222,6 +222,8 @@ function trainStudentsWithTask(task, intensity) {
   log(`开始做题训练：${task.name}（难度${task.difficulty}，强度${intensity===1?'轻':intensity===2?'中':'重'}）`);
   const __before = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
   
+  const weeklyEffect = uniform(0.82, 1.16);
+  log(`本周训练状态 ×${weeklyEffect.toFixed(2)}`);
   const trainingResults = [];
   for(const s of game.students){
     if(!s || s.active === false) continue;
@@ -244,7 +246,7 @@ function trainStudentsWithTask(task, intensity) {
     // 应用知识点增加：基础效率加成 + 资料库加成 + 强度系数 + 生病惩罚
     for(const boost of results.boosts) {
       // 计算总的知识点增加（包含所有加成因素）
-      const totalBoost = Math.round(boost.actualAmount * libraryMultiplier * intensityFactor * sick_penalty * game.seasonGrowth);
+      const totalBoost = Math.round(boost.actualAmount * libraryMultiplier * intensityFactor * sick_penalty * game.seasonGrowth * weeklyEffect * 0.53);
       s.addKnowledge(boost.type, totalBoost);
       // 更新 actualAmount 为实际增加量，以便日志正确显示
       boost.actualAmount = totalBoost;
@@ -253,7 +255,7 @@ function trainStudentsWithTask(task, intensity) {
     /* 计算机：训练效果（思维/代码）乘区 */
     const computerMultiplier = game.facilities.getComputerMultiplier();
     
-    const abilityGainBase = game.seasonGrowth * boostMultiplier * intensityFactor * (1 - Math.min(0.6, s.pressure/200.0));
+    const abilityGainBase = game.seasonGrowth * weeklyEffect * boostMultiplier * intensityFactor * (1 - Math.min(0.6, s.pressure/200.0));
     const thinkingGain = uniform(0.6, 1.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
     const codingGain = uniform(1, 2.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
     
@@ -394,7 +396,7 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
     }
   }catch(e){ console.error('collect outing cost reductions error', e); }
 
-  if(game.budget < final_cost){ alert("经费不足，无法外出集训！"); return; }
+  if(!participantCount || game.budget < final_cost * COST_MULTIPLIER){ alert('经费不足，或没有可参训的队员。'); return false; }
   game.recordExpense(final_cost, `外出集训：${target.name}`);
   log(`外出集训：${target.name} (${target.type})，难度:${difficulty_choice}，参与人数:${participantCount}，费用 ¥${final_cost}`);
 
@@ -431,19 +433,19 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
     }
 
     const outfitEffectMult = (typeof OUTFIT_EFFECT_MULTIPLIER !== 'undefined' ? OUTFIT_EFFECT_MULTIPLIER : 1.0);
-    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * (game.seasonMode === 'calendar' ? 0.72 : 1));
+    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * (game.seasonMode === 'classic' ? 0.75 : 0.57));
     s.knowledge_ds += knowledge_gain; 
     s.knowledge_graph += knowledge_gain; 
     s.knowledge_string += knowledge_gain; 
     s.knowledge_math += knowledge_gain; 
     s.knowledge_dp += knowledge_gain;
     
-    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * (game.seasonMode === 'calendar' ? 0.72 : 1);
+    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * (game.seasonMode === 'classic' ? 0.75 : 0.57);
     s.thinking = (s.thinking || 0) + ability_gain;
     s.coding = (s.coding || 0) + ability_gain;
     s.mental = Math.min(100, s.mental + ability_gain * 0.5);
 
-    const pressure_delta = Math.floor(pressure_gain * (mismatch ? pressure_multiplier : 1.0) * (typeof PRESSURE_INCREASE_MULTIPLIER !== 'undefined' ? PRESSURE_INCREASE_MULTIPLIER : 1.0));
+    const pressure_delta = Math.floor(pressure_gain * (mismatch ? pressure_multiplier : 1.0) * game.facilities.getDormPressureMultiplier() * 0.92 * (typeof PRESSURE_INCREASE_MULTIPLIER !== 'undefined' ? PRESSURE_INCREASE_MULTIPLIER : 1.0));
     s.pressure = Math.min(100, Number(s.pressure||0) + pressure_delta);
     s.comfort -= 10;
 
@@ -488,9 +490,73 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
 
   const __after = __createSnapshot?.();
   if(__before && __after) __summarizeSnapshot(__before, __after, `外出集训：${target.name} 难度${difficulty_choice}`);
+  return true;
 }
 
 const KP_OPTIONS = [{id:1,name:"数据结构"},{id:2,name:"图论"},{id:3,name:"字符串"},{id:4,name:"数学"},{id:5,name:"动态规划"}];
+
+function runSelfStudy(){
+  if(hasPendingRequiredEvents()) return;
+  const active = game.students.filter(s => s.active !== false);
+  const distracted = [];
+  for(const student of active){
+    const chance = clamp(0.16 + student.pressure * 0.002, 0.16, 0.34);
+    if(getRandom() < chance){
+      distracted.push(student.name);
+      continue;
+    }
+    const gain = (game.seasonMode === 'classic' ? 1 : 0.55) * (student.sick_weeks > 0 ? 0.6 : 1);
+    for(const {name} of KP_OPTIONS) student.addKnowledge(name, gain);
+  }
+  const description = !active.length ? '本周没有在队学生。' : distracted.length
+    ? `${distracted.join('、')} 划水，自习收益为 0。` : '完成一周自习，五类知识均有少量提升。';
+  pushEvent({name:'自习', description, week:game.week});
+  safeWeeklyUpdate(1);
+}
+
+function getSchoolExchangeOffer(){
+  const active = game.students.filter(s => s.active !== false).length;
+  return {active, joint: 1100 + active * 470, host: 950 + active * 80,
+    guests: 3 + game.week % 4, cap: 8, rate: 210 + Math.floor(game.reputation / 20) * 20};
+}
+
+function runSchoolExchange(kind){
+  const offer = getSchoolExchangeOffer();
+  const cost = kind === 'joint' ? offer.joint : offer.host;
+  if(!offer.active || game.week < (game.nextExchangeWeek || 1) || game.budget < cost * COST_MULTIPLIER
+    || hasPendingRequiredEvents()) return;
+  game.recordExpense(cost, kind === 'joint' ? '联合集训' : '接待外校学员');
+  let summary;
+  if(kind === 'joint'){
+    const topics = shuffleArray([...KP_OPTIONS]).slice(0, 3);
+    const effect = uniform(0.82, 1.18) * game.seasonGrowth;
+    for(const student of game.students.filter(s => s.active !== false)){
+      const gain = effect * (student.sick_weeks > 0 ? 0.65 : 1);
+      student.addThinking(2.4 * gain);
+      student.addCoding(2.8 * gain);
+      for(const {name} of topics) student.addKnowledge(name, 3 * gain);
+      student.pressure = clamp(student.pressure + 8 * game.facilities.getDormPressureMultiplier(), 0, 100);
+    }
+    summary = `联合集训完成，主题为 ${topics.map(topic => topic.name).join('、')}。`;
+  } else {
+    const instructors = game.students.filter(s => s.active !== false);
+    const strength = instructors.reduce((sum, student) =>
+      sum + student.getAbilityAvg() * (1 - student.pressure / 200) * (student.sick_weeks ? 0.65 : 1), 0) / instructors.length;
+    const improvements = Array.from({length:offer.guests}, () => clamp(Math.round(uniform(-1.5, 2.5) + strength / 16), 0, offer.cap));
+    const revenue = improvements.reduce((sum, gain) => sum + gain * offer.rate, 0);
+    game.budget += revenue;
+    game.lastGuestCamp = {week:game.week, improvements, revenue};
+    for(const student of instructors){
+      student.addThinking(0.5 * game.seasonGrowth);
+      student.pressure = clamp(student.pressure + 5 * game.facilities.getDormPressureMultiplier(), 0, 100);
+    }
+    summary = `外校 ${offer.guests} 名学员的提升点数分别为 ${improvements.join('、')}，按每点 ¥${offer.rate} 结算，共收入 ¥${revenue.toLocaleString()}。`;
+  }
+  game.nextExchangeWeek = game.week + 5;
+  pushEvent({name:kind === 'joint' ? '联合集训' : '接待外校学员', description:summary, week:game.week});
+  log(summary);
+  safeWeeklyUpdate(1);
+}
 
 function checkRandomEvents(){
   if(window.EventManager && typeof window.EventManager.checkRandomEvents === 'function'){
@@ -588,20 +654,16 @@ function weeklyUpdate(weeks=1){
     const { income, expense } = game.settleWeek();
     log(`[第 ${game.week} 周财务] 学校拨款 +¥${income.toLocaleString()}，周开支 −¥${expense.toLocaleString()}`);
     game.week++;
+    if(game.endless && game.schoolYear() > game.lastIntakeYear) openSchoolYear();
     game.updateWeather();
-    
-    // 在每周开始时选择本周的训练题目（基础7道+资料库额外题目）
-    if (typeof selectRandomTasks === 'function') {
-      const extraTasks = game.facilities.getLibraryExtraTasks();
-      game.weeklyTasks = selectRandomTasks(7 + extraTasks);
-    }
+    getWeeklyTaskChoices(game);
   }
   
   // 检查高二晋级链断裂自动退队（在周数推进后执行）
   try{
-    const currentHalf = (game.week > game.yearWeeks) ? 1 : 0;
+    const currentHalf = game.qualificationYear();
     // 只在第二年（高二）执行
-    if(currentHalf === 1){
+    if(!game.endless && currentHalf === 1){
       // 如果正在国家集训队流程中，不触发晋级链断裂检查
       if(game.inNationalTeam === true || game.nationalTeamChoicePending === true){
         // 国家集训队期间不检查晋级链
@@ -705,10 +767,9 @@ function safeWeeklyUpdate(weeks = 1) {
   }
   
   const current = currWeek();
-  const next = competitions.find(c => c.week >= current && !game.completedCompetitions.has(
-    `${c.week > game.yearWeeks ? 1 : 0}_${c.name}_${c.week}`
-  ));
-  const advance = Math.min(weeks, next ? next.week - current : weeks);
+  const next = competitions.find(c => c.week >= current && !game.completedCompetitions.has(game.competitionKey(c)));
+  const yearBoundary = game.endless ? (game.schoolYear() + 1) * game.yearWeeks + 1 : Infinity;
+  const advance = Math.min(weeks, next ? next.week - current : weeks, yearBoundary - current);
   if(advance > 0) weeklyUpdate(advance);
 }
 
@@ -716,8 +777,7 @@ function checkCompetitions(){
   const sorted = Array.isArray(competitions) ? competitions.slice().sort((a,b)=>a.week - b.week) : [];
   for(let comp of sorted){
   if(comp.week !== currWeek()) continue;
-  const halfIndex = (currWeek() > game.yearWeeks) ? 1 : 0;
-    const key = `${halfIndex}_${comp.name}_${comp.week}`;
+    const key = game.competitionKey(comp);
     if(game.completedCompetitions && game.completedCompetitions.has(key)){
       continue;
     }
@@ -731,6 +791,7 @@ function checkCompetitions(){
 }
 
 function checkAndTriggerEnding() {
+  if(game.endless) return false;
   const activeStudentCount = Array.isArray(game.students) ? game.students.filter(s => s && s.active !== false).length : 0;
   try{ if(typeof window !== 'undefined' && window.__OI_DEBUG_ENDING) console.debug('[ENDING DEBUG] checkAndTriggerEnding activeStudentCount=', activeStudentCount, 'students=', game.students.map(s=>({name: s && s.name, active: s && s.active}))); }catch(e){}
   
@@ -871,7 +932,7 @@ function checkAllQuitAndTriggerBadEnding(){
   try{
     if(game && game.allQuitTriggered) return;
   const active_count = Array.isArray(game.students) ? game.students.filter(s => s && s.active !== false).length : 0;
-    if(active_count === 0){
+    if(active_count === 0 && !game.endless){
       triggerBadEnding('所有学生已退队，项目失败（坏结局）');
     }
   }catch(e){ console.error('checkAllQuitAndTriggerBadEnding error', e); }
@@ -938,6 +999,7 @@ function restoreGame(o){
   game.facilities = Object.assign(new Facilities(), o.facilities);
   if(o.facilities?.dorm !== undefined && o.facilities.fan === undefined){
     game.facilities.fan = Math.min(o.facilities.dorm, FACILITY_DEFS.fan.maxLevel);
+    game.facilities.dorm = 0;
   }
   game.facilities.computer_room = 1;
   game.students = (o.students || []).map(saved => {
@@ -950,7 +1012,7 @@ function restoreGame(o){
   const toSet = value => new Set(Array.isArray(value) ? value : Object.keys(value || {}).filter(key => value[key]));
   game.completedCompetitions = toSet(o.completedCompetitions);
   game.fundingIssued = toSet(o.fundingIssued);
-  for(const year of [0, 1]){
+  for(const year of new Set([...Object.keys(game.qualification).map(Number), 0, 1, game.qualificationYear()])){
     game.qualification[year] ||= {};
     for(const name of COMPETITION_ORDER){
       game.qualification[year][name] = toSet(game.qualification[year][name]);
@@ -971,9 +1033,7 @@ function restoreGame(o){
     _globalRng.state1 = o.randomState.state1;
   }
 
-  if(!game.weeklyTasks?.length){
-    game.weeklyTasks = selectRandomTasks(7 + game.facilities.getLibraryExtraTasks());
-  }
+  getWeeklyTaskChoices(game);
 }
 
 function silentLoad(){
@@ -1014,19 +1074,50 @@ function startFromStartPage(){
   }
   
   const mode = document.getElementById('start-mode').value;
-  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}`;
+  const intake = clampInt(Number(document.getElementById('start-intake').value) || 3, 1, 8);
+  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}&intake=${intake}`;
   window.location.href = url;
 }
 
-function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true){
+function createSchoolStudent(){
+  const {min, max} = getProvinceAbilityRange(game.province_id, game.difficulty);
+  const name = generateUniqueName({region: game.province_name, existingNames: game.students.map(student => student.name)});
+  const roll = () => clamp(normal((min + max) / 2, (max - min) / 2.5), 0, 100);
+  const student = new Student(name, roll(), roll(), roll());
+  student.entryYear = game.schoolYear();
+  window.TalentManager?.assignInitialTalent(student);
+  return student;
+}
+
+function openSchoolYear(){
+  const year = game.schoolYear();
+  const graduated = game.students.filter(s => s.active !== false && year - (s.entryYear ?? 0) >= 3);
+  for(const student of graduated) student.active = false;
+  game.qualification[year] = Object.fromEntries(COMPETITION_ORDER.map(name => [name, new Set()]));
+  const rookies = [];
+  for(let i = 0; i < game.annualIntake; i++){
+    const student = createSchoolStudent();
+    game.students.push(student);
+    student.triggerTalents('game_start', {});
+    rookies.push(student.name);
+  }
+  game.lastIntakeYear = year;
+  syncSeasonSchedule(game);
+  const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.join('、')}${graduated.length ? ` · 毕业 ${graduated.map(s => s.name).join('、')}` : ''}`;
+  pushEvent({name: '新学年', description: summary, week: game.week});
+  log(summary);
+}
+
+function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake = 3){
   game = new GameState();
-  game.seasonMode = seasonMode === 'calendar' ? 'calendar' : 'classic';
+  game.seasonMode = Object.hasOwn(SEASON_MODES, seasonMode) ? seasonMode : 'classic';
+  game.annualIntake = clampInt(Number(annualIntake) || 3, 1, 8);
   syncSeasonSchedule(game);
   window.game = game;
   game.difficulty = clampInt(difficulty,1,3);
   let prov = PROVINCES[province_choice] || PROVINCES[1];
   game.province_id = province_choice;
-  game.province_name = prov.name; game.province_type = prov.type; game.is_north = prov.isNorth; game.budget = prov.baseBudget;
+  game.province_name = prov.name; game.province_type = prov.type; game.is_north = prov.isNorth; game.budget = getStartingBudget(prov.baseBudget, game.difficulty, student_count);
   // 使用 provinces.js 提供的 comfort 计算函数
   game.base_comfort = (typeof getProvinceBaseComfort === 'function') ? getProvinceBaseComfort(province_choice) : (prov.isNorth ? BASE_COMFORT_NORTH : BASE_COMFORT_SOUTH);
   // 气候关联：通过 climateKey 可在运行时查询 climate.js 数据
@@ -1043,9 +1134,6 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
     }
   }
   
-  if(game.difficulty===1){ game.budget = Math.floor(game.budget * EASY_MODE_BUDGET_MULTIPLIER); }
-  else if(game.difficulty===3){ game.budget = Math.floor(game.budget * HARD_MODE_BUDGET_MULTIPLIER); }
-
   // 预留：应用省份初始设施加成
   try{ if(typeof applyProvinceInitialFacilities === 'function') applyProvinceInitialFacilities(game, province_choice); }catch(e){}
   
@@ -1066,20 +1154,6 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
   }
   
   game.initial_students = student_count;
-  // 使用 provinces.js 提供的初始能力范围函数
-  let range;
-  if(typeof getProvinceAbilityRange === 'function'){
-    range = getProvinceAbilityRange(province_choice, game.difficulty);
-  } else {
-    let min_val, max_val;
-    if(game.province_type==="强省"){ min_val = STRONG_PROVINCE_MIN_ABILITY; max_val = STRONG_PROVINCE_MAX_ABILITY; }
-    else if(game.province_type==="弱省"){ min_val = WEAK_PROVINCE_MIN_ABILITY; max_val = WEAK_PROVINCE_MAX_ABILITY; }
-    else { min_val = NORMAL_PROVINCE_MIN_ABILITY; max_val = NORMAL_PROVINCE_MAX_ABILITY; }
-    if(game.difficulty===1){ min_val += EASY_MODE_ABILITY_BONUS; max_val += EASY_MODE_ABILITY_BONUS; }
-    else if(game.difficulty===3){ min_val -= HARD_MODE_ABILITY_PENALTY; max_val -= HARD_MODE_ABILITY_PENALTY; }
-    range = { min: min_val, max: max_val };
-  }
-  let min_val = range.min, max_val = range.max;
   game.students = [];
   
   for(let recruited of recruitedStudents){
@@ -1097,34 +1171,11 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
     log(`对点招生：${recruited.name} 加入队伍`);
   }
   
-  for(let i=0;i<student_count;i++){
-    // 获取当前所有学生的名字列表以避免重名
-    const existingNames = game.students.map(s => s.name);
-    let name;
-    if (typeof generateUniqueName === 'function') {
-      name = generateUniqueName({ region: prov.name, existingNames: existingNames });
-    } else if (typeof generateName === 'function') {
-      name = generateName({ region: prov.name });
-    } else {
-      name = '学生';
-    }
-    let mean = (min_val + max_val) / 2;
-    const stddev = (max_val - min_val) / 2.5;
-    let thinking = clamp(normal(mean, stddev), 0, 100);
-    let coding = clamp(normal(mean, stddev), 0, 100);
-    let mental = clamp(normal(mean, stddev), 0, 100);
-    const newStud = new Student(name, thinking, coding, mental);
-    try{ if(window.TalentManager && typeof window.TalentManager.assignInitialTalent === 'function') window.TalentManager.assignInitialTalent(newStud); }catch(e){}
-    game.students.push(newStud);
-  }
+  for(let i = 0; i < student_count; i++) game.students.push(createSchoolStudent());
+  for(const student of game.students) student.entryYear = 0;
   game.updateWeather();
-  
-  // 初始化第一周的题目（基础7道+资料库额外题目）
-  if (typeof selectRandomTasks === 'function') {
-    const extraTasks = game.facilities.getLibraryExtraTasks();
-    game.weeklyTasks = selectRandomTasks(7 + extraTasks);
-  }
-  
+  getWeeklyTaskChoices(game);
+
   // 触发 game_start 事件，让天赋系统可以在游戏开始时进行检查
   try{
     for(let s of game.students){
@@ -1155,7 +1206,7 @@ function initNoipChallenge(seed){
     game.qualification[0]['CSP-S2'].add(student.name);
   });
   syncSeasonSchedule(game);
-  game.weeklyTasks = selectRandomTasks(7 + game.facilities.getLibraryExtraTasks());
+  getWeeklyTaskChoices(game);
 }
 
 window.onload = ()=>{
@@ -1216,7 +1267,7 @@ window.onload = ()=>{
         if(typeof setRandomSeed === 'function'){
           setRandomSeed(null);
         }
-        initGame(diff, prov, count, qs.get('mode'));
+        initGame(diff, prov, count, qs.get('mode'), true, qs.get('intake'));
       }
       
       saveGame(true);
@@ -1226,7 +1277,14 @@ window.onload = ()=>{
       if(!ok){ window.location.href = 'start.html'; return; }
     }
     
-    document.getElementById('action-train').onclick = ()=>{ trainStudentsUI(); };
+    document.getElementById('action-train').onclick = trainStudentsUI;
+    document.getElementById('action-study').onclick = selfStudyUI;
+    document.getElementById('action-exchange').onclick = schoolExchangeUI;
+    document.getElementById('annual-intake').onchange = event => {
+      game.annualIntake = clampInt(Number(event.target.value) || game.annualIntake, 1, 8);
+      event.target.value = game.annualIntake;
+      saveGame(true);
+    };
     document.getElementById('action-entertain').onclick = ()=>{ entertainmentUI(); };
     document.getElementById('action-mock').onclick = ()=>{ holdMockContestUI(); };
     document.getElementById('action-outing').onclick = ()=>{ outingTrainingUI(); };
@@ -1249,6 +1307,16 @@ window.onload = ()=>{
 
     if(game.noipChallenge && typeof game.noipChallenge.success === 'boolean'){
       triggerGameEnding(game.noipChallenge.success ? 'NOIP 冲刺达成' : 'NOIP 冲刺未达成');
+      return;
+    }
+    if(game.inNationalTeam && game.pendingIOIQualificationCheck){
+      game.pendingIOIQualificationCheck = false;
+      window.calculateNationalTeamQualification();
+      return;
+    }
+    if(game.inNationalTeam && game.pendingIOIResultsCheck){
+      game.pendingIOIResultsCheck = false;
+      window.calculateIOIResults();
       return;
     }
     const lastContest = game.careerCompetitions.at(-1);

@@ -610,17 +610,17 @@
                   s.knowledge_math = newKnowledgeMath;
                   s.knowledge_dp = newKnowledgeDp;
                   
+                  s.entryYear = c.game.schoolYear();
                   c.game.students.push(s);
                   
                   // 自动晋级下场比赛：将学生加入当前赛季所有已有晋级资格的比赛
                   try{
-                    const halfBoundary = c.game.yearWeeks;
-                    const halfIndex = (c.game.week > halfBoundary) ? 1 : 0;
+                    const halfIndex = c.game.qualificationYear();
                     
                     if(c.game.qualification && c.game.qualification[halfIndex]){
                       const compOrder = window.COMPETITION_ORDER || ["CSP-S1","CSP-S2","NOIP","省选","NOI"];
                       // 找到下一场即将进行的比赛
-                      const futureComps = (window.competitions || []).filter(comp => comp.week > c.game.week);
+                      const futureComps = (window.competitions || []).filter(comp => comp.week > c.game.week && compOrder.includes(comp.name));
                       if(futureComps.length > 0){
                         const nextComp = futureComps.sort((a, b) => a.week - b.week)[0];
                         const nextCompIdx = compOrder.indexOf(nextComp.name);

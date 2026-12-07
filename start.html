@@ -36,7 +36,7 @@
   </header>
   <div class="panel">
     <h3>新游戏设置</h3>
-    <p class="small muted">本版加入真实赛历、每周经费变化、两天赛制与模拟赛复盘。<a href="https://github.com/seve42/OItrainer" target="_blank" rel="noopener">查看原版</a></p>
+    <p class="small muted">本版加入永久赛季、分档题单、自习和校际活动，并扩充网赛与正式赛历。<a href="https://github.com/seve42/OItrainer" target="_blank" rel="noopener">查看原版</a></p>
     
     <!-- 步骤指示器 -->
     <div class="step-indicator">
@@ -68,8 +68,13 @@
         <select id="start-mode">
           <option value="classic">经典 · 两学年共 32 周</option>
           <option value="calendar">真实赛历 · 两学年共 104 周</option>
+          <option value="endless">永久模式 · 每学年 52 周</option>
         </select>
         <p class="small muted">真实赛历从 9 月开学开始，每次行动推进一周。秋季打 CSP 和 NOIP，春季打省选，夏季打 NOI。</p>
+        <div id="start-intake-settings" hidden>
+          <label for="start-intake">每学年招收的高一人数</label>
+          <input id="start-intake" type="number" min="1" max="8" value="3">
+        </div>
 
         <div class="step-actions">
           <button class="btn" id="step1-next" style="min-width:180px;padding:10px 24px;font-size:16px;">下一步 →</button>
@@ -138,6 +143,11 @@
 <script src="render.js"></script>
 <script src="debug.js"></script>
 <script>
+
+  const seasonSelect = document.getElementById('start-mode');
+  seasonSelect.addEventListener('change', () => {
+    document.getElementById('start-intake-settings').hidden = seasonSelect.value !== 'endless';
+  });
 
   // 移除对招生/学前培养状态的维护；仅提供渲染天赋网格的功能
   function renderTalentGrid(){
@@ -427,12 +437,10 @@
 
     // 根据当前难度计算调整后的经费
     function getAdjustedBudget(baseBudget){
-      var diffEl = document.getElementById('start-diff');
-      var diff = diffEl ? parseInt(diffEl.value) : 2;
-      if(diff === 1) return Math.floor(baseBudget * EASY_MODE_BUDGET_MULTIPLIER);
-      if(diff === 3) return Math.floor(baseBudget * HARD_MODE_BUDGET_MULTIPLIER);
-      return baseBudget;                                     // 普通不变
+      return getStartingBudget(baseBudget, Number(document.getElementById('start-diff').value),
+        Number(document.getElementById('start-stu').value) || 5);
     }
+
 
     function handleProvLanguageSwitch(provId){
       if(typeof window === 'undefined' || !window.ChineseConverter) return;

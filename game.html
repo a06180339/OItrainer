@@ -43,6 +43,10 @@
   </header>
 
   <p id="noip-challenge-goal" class="panel" hidden></p>
+  <div id="annual-intake-settings" class="panel" hidden>
+    <label for="annual-intake">下学年招收高一人数</label>
+    <input id="annual-intake" type="number" min="1" max="8" value="3">
+  </div>
 
   <!-- 主面板：左 - 学生 / 右 - 操作 -->
   <div class="row">
@@ -85,7 +89,7 @@
           <div class="facility">
             <div class="fac-label">资料库</div>
             <div id="fac-library" class="stat">0</div>
-            <div class="small muted">提供额外备选题目，提升训练效果</div>
+            <div class="small muted">提升专项训练的知识收益</div>
           </div>
           <div class="facility">
             <div class="fac-label">维护费/周</div>
@@ -114,7 +118,8 @@
             <div>机房</div>
             <div>计算机 <span id="fac-computer-display">无</span> | 网络 <span id="fac-canteen-display">无</span></div>
             <div>电扇 <span id="fac-dorm-display">无</span> | 空调 <span id="fac-ac-display">无</span></div>
-            <div>资料库 <span id="fac-library-display">无</span> | 维护费 ¥<span id="fac-maint-display">0</span></div>
+            <div>资料库 <span id="fac-library-display">无</span> | 宿舍 <span id="fac-student-dorm-display">无</span></div>
+            <div>维护费 ¥<span id="fac-maint-display">0</span></div>
           </div>
         </div>
       </div>
@@ -146,6 +151,14 @@
         <div class="action-card" id="action-train" role="button" tabindex="0">
           <div class="card-title">训练</div>
           <div class="card-desc">安排学生进行专项训练，提高实力</div>
+        </div>
+        <div class="action-card" id="action-study" role="button" tabindex="0">
+          <div class="card-title">自习</div>
+          <div class="card-desc">少量提升全部知识点，个别学生可能划水</div>
+        </div>
+        <div class="action-card" id="action-exchange" role="button" tabindex="0">
+          <div class="card-title">校际活动</div>
+          <div class="card-desc">联合集训或接待外校学员，按提升结算</div>
         </div>
         <div class="action-card" id="action-entertain" role="button" tabindex="0">
           <div class="card-title">娱乐</div>
