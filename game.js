@@ -523,39 +523,55 @@ function getSchoolExchangeOffer(){
 function runSchoolExchange(kind){
   const offer = getSchoolExchangeOffer();
   const cost = kind === 'joint' ? offer.joint : offer.host;
-  if(!offer.active || game.week < (game.nextExchangeWeek || 1) || game.budget < cost * COST_MULTIPLIER
-    || hasPendingRequiredEvents()) return;
-  game.recordExpense(cost, kind === 'joint' ? '联合集训' : '接待外校学员');
-  let summary;
-  if(kind === 'joint'){
-    const topics = shuffleArray([...KP_OPTIONS]).slice(0, 3);
-    const effect = uniform(0.82, 1.18) * game.seasonGrowth;
-    for(const student of game.students.filter(s => s.active !== false)){
-      const gain = effect * (student.sick_weeks > 0 ? 0.65 : 1);
-      student.addThinking(2.4 * gain);
-      student.addCoding(2.8 * gain);
-      for(const {name} of topics) student.addKnowledge(name, 3 * gain);
-      student.pressure = clamp(student.pressure + 8 * game.facilities.getDormPressureMultiplier(), 0, 100);
-    }
-    summary = `联合集训完成，主题为 ${topics.map(topic => topic.name).join('、')}。`;
-  } else {
-    const instructors = game.students.filter(s => s.active !== false);
-    const strength = instructors.reduce((sum, student) =>
-      sum + student.getAbilityAvg() * (1 - student.pressure / 200) * (student.sick_weeks ? 0.65 : 1), 0) / instructors.length;
-    const improvements = Array.from({length:offer.guests}, () => clamp(Math.round(uniform(-1.5, 2.5) + strength / 16), 0, offer.cap));
-    const revenue = improvements.reduce((sum, gain) => sum + gain * offer.rate, 0);
-    game.budget += revenue;
-    game.lastGuestCamp = {week:game.week, improvements, revenue};
-    for(const student of instructors){
-      student.addThinking(0.5 * game.seasonGrowth);
-      student.pressure = clamp(student.pressure + 5 * game.facilities.getDormPressureMultiplier(), 0, 100);
-    }
-    summary = `外校 ${offer.guests} 名学员的提升点数分别为 ${improvements.join('、')}，按每点 ¥${offer.rate} 结算，共收入 ¥${revenue.toLocaleString()}。`;
-  }
+  if(!offer.active || game.schoolExchange || game.awaitingAnnualIntake ||
+    game.week < (game.nextExchangeWeek || 1) || game.budget < cost * COST_MULTIPLIER || hasPendingRequiredEvents()) return;
+
+  const name = kind === 'joint' ? '联合集训' : '接待外校学员';
+  const takenNames = game.students.map(student => student.name);
+  const guests = Array.from({length: offer.guests}, () => {
+    const name = generateUniqueName({existingNames: takenNames});
+    takenNames.push(name);
+    const ability = uniformInt(30, 78);
+    return {name, initialAbility: ability, ability};
+  });
+  game.recordExpense(cost, name);
+  game.schoolExchange = {kind, name, guests, startWeek: game.week, endWeek: game.week + 1,
+    topics: shuffleArray([...KP_OPTIONS]).slice(0, 3).map(topic => topic.name), cap: offer.cap, rate: offer.rate};
   game.nextExchangeWeek = game.week + 5;
-  pushEvent({name:kind === 'joint' ? '联合集训' : '接待外校学员', description:summary, week:game.week});
-  log(summary);
+  pushEvent({name, description:`${guests.map(guest => guest.name).join('、')} 加入训练班，第 ${game.week + 1} 周结束后离班。`, week:game.week});
   safeWeeklyUpdate(1);
+}
+
+function advanceSchoolExchange(){
+  const exchange = game.schoolExchange;
+  if(!exchange || game.week < exchange.startWeek || game.week > exchange.endWeek) return;
+  const team = game.students.filter(s => s.active !== false);
+  const strength = team.reduce((sum, student) =>
+    sum + student.getAbilityAvg() * (1 - student.pressure / 200) * (student.sick_weeks ? 0.65 : 1), 0) / Math.max(1, team.length);
+  const peerStrength = exchange.guests.reduce((sum, guest) => sum + guest.ability, 0) / exchange.guests.length;
+  const joint = exchange.kind === 'joint';
+
+  for(const student of team){
+    const sickFactor = student.sick_weeks > 0 ? 0.65 : 1;
+    const gain = (joint ? clamp(peerStrength / 60, 0.7, 1.3) : 0.65) * game.seasonGrowth * sickFactor;
+    student.addThinking((joint ? 1.2 : 0.65) * gain);
+    student.addCoding((joint ? 1.4 : 0.5) * gain);
+    for(const topic of exchange.topics) student.addKnowledge(topic, (joint ? 1.6 : 1) * gain);
+    student.pressure = clamp(student.pressure + (joint ? 4 : 2.5) * game.facilities.getDormPressureMultiplier(), 0, 100);
+  }
+  for(const guest of exchange.guests){
+    const improvement = team.length ? Math.max(0, Math.round(uniform(-1, 1.5) + strength / 30)) : 0;
+    guest.ability = Math.min(guest.initialAbility + exchange.cap, guest.ability + improvement);
+  }
+
+  if(game.week !== exchange.endWeek) return;
+  const improvements = exchange.guests.map(guest => guest.ability - guest.initialAbility);
+  const revenue = joint ? 0 : improvements.reduce((sum, gain) => sum + gain * exchange.rate, 0);
+  game.schoolExchange = null;
+  game.budget += revenue;
+  if(!joint) game.lastGuestCamp = {week:game.week, improvements, revenue};
+  const progress = exchange.guests.map((guest, index) => `${guest.name} +${improvements[index]}`).join('、');
+  pushEvent({name:`${exchange.name}结营`, description:`客队已离班。客队进步：${progress}。${joint ? '' : `按实际进步结算 ¥${revenue.toLocaleString()}。`}`, week:game.week});
 }
 
 function checkRandomEvents(){
@@ -653,6 +669,7 @@ function weeklyUpdate(weeks=1){
     s.pressure = Math.min(100, s.pressure);
   }
   for(let i=0;i<weeks;i++){
+    advanceSchoolExchange();
     const { income, expense } = game.settleWeek();
     log(`[第 ${game.week} 周财务] 学校拨款 +¥${income.toLocaleString()}，周开支 −¥${expense.toLocaleString()}`);
     game.week++;

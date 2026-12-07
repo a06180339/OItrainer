@@ -442,6 +442,22 @@ function renderAll(){
     const el = $(id);
     if(el) el.innerText = displayEls[id];
   }
+  const guestPanel = $('exchange-visitors');
+  const exchange = game.schoolExchange;
+  guestPanel.hidden = !exchange;
+  guestPanel.replaceChildren();
+  if(exchange){
+    const caption = document.createElement('p');
+    caption.textContent = `${exchange.name} · ${exchange.guests.length} 名外校学员 · 第 ${exchange.endWeek} 周结束后离班`;
+    const list = document.createElement('ul');
+    for(const guest of exchange.guests){
+      const entry = document.createElement('li');
+      entry.textContent = `${guest.name} · 能力 ${guest.ability} · 本期 +${guest.ability - guest.initialAbility}`;
+      list.append(entry);
+    }
+    guestPanel.append(caption, list);
+  }
+
   // 存储学生列表容器引用以便后续清理
   const studentListEl = $('student-list');
   
@@ -618,9 +634,20 @@ function renderAll(){
       const enterContest = () => window.holdCompetitionModalNew(compNow);
       compCard.onclick = () => {
         if(!compNow.open){ enterContest(); return; }
-        showModal(`<h3>${compNow.name}</h3><p>开放赛，成绩可获得拨款，跳过后可以安排本周训练。</p>
+        const entry = getInvitationalEntry(game, compNow);
+        const students = game.students.filter(s => s.active !== false);
+        const eligibleCount = students.filter(s => (entry.scores.get(s.name) ?? -1) >= entry.line).length;
+        showModal(`<h3>${compNow.name}${compNow.name === 'APIO' ? ' 中国区' : ' 冬令营营员测试'}</h3>
+          <p>本学年 ${entry.source} 推荐线 ${entry.line} 分 · ${eligibleCount} 人符合条件</p>
+          <ul id="invitational-entry-list"></ul>
           <button class="btn btn-ghost" id="skip-open-contest">跳过</button>
-          <button class="btn" id="enter-open-contest">参赛</button>`);
+          <button class="btn" id="enter-open-contest" ${eligibleCount ? '' : 'disabled'}>参赛</button>`);
+        for(const student of students){
+          const score = entry.scores.get(student.name);
+          const item = document.createElement('li');
+          item.textContent = `${student.name} · ${score == null ? '无本学年成绩' : `${score} 分 · ${score >= entry.line ? '可参赛' : '未达线'}`}`;
+          $('invitational-entry-list').append(item);
+        }
         $('enter-open-contest').onclick = () => { closeModal(); enterContest(); };
         $('skip-open-contest').onclick = () => {
           game.completedCompetitions.add(game.competitionKey(compNow));
@@ -952,13 +979,13 @@ function selfStudyUI(){
 
 function schoolExchangeUI(){
   const offer = getSchoolExchangeOffer();
-  const available = game.week >= (game.nextExchangeWeek || 1) && offer.active > 0;
-  showModal(`<h3>校际活动（1 周）</h3>
+  const available = !game.schoolExchange && game.week >= (game.nextExchangeWeek || 1) && offer.active > 0;
+  showModal(`<h3>校际活动（2 周）</h3>
     ${available ? '' : `<p>${offer.active ? `下次可在第 ${game.nextExchangeWeek} 周安排。` : '至少需要一名在队学生。'}</p>`}
-    <p>联合集训 · 和外校一起训练全队，费用 ¥${Math.round(offer.joint * COST_MULTIPLIER).toLocaleString()}。</p>
+    <p>联合集训 · 外校学员入班两周，双方每周获得对应专题的增益，费用 ¥${Math.round(offer.joint * COST_MULTIPLIER).toLocaleString()}。</p>
     <button class="btn" id="exchange-joint" ${available && game.budget >= offer.joint * COST_MULTIPLIER ? '' : 'disabled'}>安排联合集训</button>
-    <p>接待外校学员 · 接待 ${offer.guests} 人，办班费用 ¥${Math.round(offer.host * COST_MULTIPLIER).toLocaleString()}，
-      每位客队学员每提升 1 点结算 ¥${offer.rate}，最高合计 ¥${(offer.guests * offer.cap * offer.rate).toLocaleString()}。</p>
+    <p>接待外校学员 · ${offer.guests} 人入班两周，每周有教学与学习增益，办班费用 ¥${Math.round(offer.host * COST_MULTIPLIER).toLocaleString()}，
+      离班时按每位客队学员的实际进步结算，每点 ¥${offer.rate}，最高合计 ¥${(offer.guests * offer.cap * offer.rate).toLocaleString()}。</p>
     <button class="btn" id="exchange-host" ${available && game.budget >= offer.host * COST_MULTIPLIER ? '' : 'disabled'}>接待客队</button>
     <button class="btn btn-ghost" onclick="closeModal()">返回</button>`);
   $('exchange-joint').onclick = () => { closeModal(); runSchoolExchange('joint'); };
@@ -1125,6 +1152,11 @@ function holdMockContestUI(){
         name: comp.name,
         numProblems: comp.numProblems,
         days: comp.days,
+        maxScore: comp.maxScore,
+        problemScores: comp.problemScores,
+        problemTitles: comp.problemTitles,
+        writtenQuestions: comp.writtenQuestions,
+        delayedScoring: comp.delayedScoring,
         minutesPerDay: comp.minutesPerDay,
         subtasksPerProblem: comp.subtasksPerProblem
       };
@@ -1328,6 +1360,13 @@ function renderStartPageUI(){
   grid.innerHTML = '';
   for(let k in PROVINCES){ let p=PROVINCES[k]; let btn=document.createElement('button'); btn.className='prov-btn'; btn.textContent=p.name; btn.dataset.val=k; btn.onclick=()=>{document.querySelectorAll('#start-prov-grid .prov-btn').forEach(b=>b.classList.remove('selected'));btn.classList.add('selected');}; grid.appendChild(btn);}  
   if(grid.firstChild) grid.firstChild.classList.add('selected');
+}
+
+function getCareerOutcomeLabel(record, entry){
+  if(entry.eligible === false) return entry.remark || '未参加';
+  const medal = {gold:'金牌', silver:'银牌', bronze:'铜牌'}[entry.medal];
+  if(medal || record.medalLines) return medal || '未获得奖牌';
+  return entry.remark || (entry.passed ? '晋级' : '未晋级');
 }
 
 function renderEndSummary(){
@@ -1537,7 +1576,7 @@ function renderEndSummary(){
         careerHtml += `<div style="font-size:12px;color:#1976d2;font-weight:600">表现分: ${contestPerformance.toFixed(2)}</div>`;
         careerHtml += `</div>`;
         // IOI 为国际赛，不存在“晋级”概念；避免将其他国家/队伍的晋级数据计入本队统计
-        if (/IOI/i.test(rec.name)) {
+        if (/^(IOI|NOI|WC|APIO)$/.test(rec.name)) {
           // 统计奖牌数（如果有）并显示参赛人数及奖牌信息
           let gold = 0, silver = 0, bronze = 0;
           if (rec.entries && Array.isArray(rec.entries)) {
@@ -1549,7 +1588,8 @@ function renderEndSummary(){
               }
             }
           }
-          careerHtml += `<div style="font-size:13px;color:#666;margin-bottom:6px">国际赛（无晋级制） · 参赛人数: ${totalStudents} 人 · 奖牌：金${gold} 银${silver} 铜${bronze}</div>`;
+          careerHtml += `<div style="font-size:13px;color:#666;margin-bottom:6px">参赛人数: ${totalStudents} 人 · 奖牌：金${gold} 银${silver} 铜${bronze}</div>`;
+          if(rec.medalLines) careerHtml += `<p class="small">奖牌线 · 金 ${rec.medalLines.gold} / 银 ${rec.medalLines.silver} / 铜 ${rec.medalLines.bronze}</p>`;
         } else {
           careerHtml += `<div style="font-size:13px;color:#666;margin-bottom:6px">晋级：${passedCount}/${totalStudents} 人 (${passRate}%)</div>`;
         }
@@ -1570,12 +1610,7 @@ function renderEndSummary(){
                              (e.score != null && e.score !== undefined) ? e.score.toFixed ? e.score.toFixed(1) : e.score : '—';
             const passedIcon = e.passed ? '✓' : (e.eligible === false ? '' : '✗');
             const passedStyle = e.passed ? 'color:green;font-weight:bold' : (e.eligible === false ? 'color:#999' : 'color:#d32f2f');
-            let remarkText = e.remark || '';
-            if(!remarkText){
-              if(e.eligible === false) remarkText = '未参加';
-              else if(e.passed) remarkText = '晋级';
-              else if(e.medal) remarkText = e.medal === 'gold' ? '金牌' : e.medal === 'silver' ? '银牌' : e.medal === 'bronze' ? '铜牌' : '';
-            }
+            const remarkText = getCareerOutcomeLabel(rec, e);
             
             // 计算该学生在本场的贡献值
             const contribution = calculateStudentContribution(e, rec.name);

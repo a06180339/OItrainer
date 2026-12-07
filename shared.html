@@ -262,7 +262,9 @@
           
           careerHtml += `<div style="margin-bottom:12px;padding:8px;background:white;border-radius:4px;border-left:3px solid #4a90e2">`;
           careerHtml += `<div style="font-weight:bold;margin-bottom:4px">第 ${rec.week} 周 - ${rec.name}</div>`;
-          careerHtml += `<div style="font-size:13px;color:#666;margin-bottom:6px">晋级：${passedCount}/${totalStudents} 人 (${passRate}%)</div>`;
+          careerHtml += rec.medalLines
+            ? `<div class="small muted">本届奖牌线 · 金 ${Number(rec.medalLines.gold)} / 银 ${Number(rec.medalLines.silver)} / 铜 ${Number(rec.medalLines.bronze)} 分</div>`
+            : `<div style="font-size:13px;color:#666;margin-bottom:6px">晋级：${passedCount}/${totalStudents} 人 (${passRate}%)</div>`;
           
           if (rec.entries && rec.entries.length > 0) {
             careerHtml += `<table style="width:100%;font-size:12px;border-collapse:collapse">`;
@@ -279,12 +281,7 @@
                                (e.score != null && e.score !== undefined) ? (e.score.toFixed ? e.score.toFixed(1) : e.score) : '—';
               const passedIcon = e.passed ? '✓' : (e.eligible === false ? '' : '✗');
               const passedStyle = e.passed ? 'color:green;font-weight:bold' : (e.eligible === false ? 'color:#999' : 'color:#d32f2f');
-              let remarkText = e.remark || '';
-              if (!remarkText) {
-                if (e.eligible === false) remarkText = '未参加';
-                else if (e.passed) remarkText = '晋级';
-                else if (e.medal) remarkText = e.medal === 'gold' ? '金牌' : e.medal === 'silver' ? '银牌' : e.medal === 'bronze' ? '铜牌' : '';
-              }
+              const remarkText = getCareerOutcomeLabel(rec, e);
               
               careerHtml += `<tr style="border-bottom:1px solid #eee">`;
               careerHtml += `<td style="padding:4px">${e.name}</td>`;
