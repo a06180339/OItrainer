@@ -1771,3 +1771,62 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
   border-radius: 8px;
 }
 .honours-achievements .honours-unlocked { border-color: #dfc180; background: #fff8e6; }
+
+.recruit-odds, .recruit-results-grid {
+  display: grid;
+  padding: 0;
+  margin: 12px 0;
+  gap: 8px;
+  list-style: none;
+}
+.recruit-odds { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); }
+.recruit-odds li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: #f5f7fa;
+  border-radius: 6px;
+}
+.recruit-tier {
+  display: inline-block;
+  align-self: start;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #414b59;
+  background: #e8ebef;
+}
+.recruit-tier[data-tier="NR"] { color: #1a624a; background: #d7eee5; }
+.recruit-tier[data-tier="SR"] { color: #1d5089; background: #deebfd; }
+.recruit-tier[data-tier="SSR"] { color: #633b8d; background: #eddefd; }
+.recruit-tier[data-tier="UR"] { color: #754000; background: #ffe4a3; }
+.recruit-results {
+  box-sizing: border-box;
+  width: min(700px, calc(100% - 24px));
+  max-height: 88vh;
+  padding: clamp(14px, 3vw, 22px);
+  border: none;
+  border-radius: 12px;
+  color: #222;
+  background: var(--card);
+  box-shadow: 0 16px 48px #0004;
+}
+.recruit-results::backdrop { background: #14192399; }
+.recruit-results h2 { margin: 0 0 10px; }
+.recruit-results form { text-align: right; }
+.recruit-results-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+.recruit-results-grid li {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid #dfe3e8;
+  border-radius: 8px;
+}
+.recruit-results-grid li[data-tier="SSR"] { border-color: #b59cdb; }
+.recruit-results-grid li[data-tier="UR"] { border-color: #dab557; background: #fffaf0; }
+.recruit-talents { color: #505763; }

@@ -1112,13 +1112,45 @@ function startFromStartPage(){
   window.location.href = url;
 }
 
-function createSchoolStudent(){
+const RECRUIT_TIERS = [
+  {name: 'N',   odds: 44, medalBonus: -0.7, ability: -4, knowledge: 0, talents: 0},
+  {name: 'NR',  odds: 32, medalBonus: -0.1, ability:  0, knowledge: 1, talents: 1},
+  {name: 'SR',  odds: 17, medalBonus:  0.3, ability:  4, knowledge: 2, talents: 2},
+  {name: 'SSR', odds:  6, medalBonus:  0.4, ability:  8, knowledge: 4, talents: 3},
+  {name: 'UR',  odds:  1, medalBonus:  0.1, ability: 12, knowledge: 6, talents: 4}
+];
+
+function getRecruitmentOdds(state) {
+  let medalPoints = 0;
+  if(state.careerCompetitions.length){
+    const {contests} = collectHonours(state);
+    for(const [name, contest] of Object.entries(HONOUR_CONTESTS)){
+      if(contest.labels !== MEDAL_LABELS) continue;
+      for(const {gold, silver, bronze} of contests[name].values()){
+        medalPoints += gold * 3 + silver * 2 + bronze;
+      }
+    }
+  }
+  const boost = Math.min(30, medalPoints);
+  return RECRUIT_TIERS.map(tier => ({...tier, chance: tier.odds + tier.medalBonus * boost}));
+}
+
+function createSchoolStudent(odds) {
   const {min, max} = getProvinceAbilityRange(game.province_id, game.difficulty);
   const name = generateUniqueName({region: game.province_name, existingNames: game.students.map(student => student.name)});
-  const roll = () => clamp(normal((min + max) / 2, (max - min) / 2.5), 0, 100);
-  const student = new Student(name, roll(), roll(), roll());
+  const roll = (bonus = 0) => clamp(normal((min + max) / 2, (max - min) / 2.5) + bonus, 0, 100);
+  let ticket = odds ? getRandom() * 100 : 0;
+  const tier = odds?.find(card => (ticket -= card.chance) < 0) ?? odds?.at(-1);
+  const bonus = tier?.ability ?? 0;
+  const student = new Student(name, roll(bonus), roll(bonus), roll(bonus / 2));
   student.entryYear = game.schoolYear();
-  window.TalentManager?.assignInitialTalent(student);
+  if(!tier){
+    window.TalentManager?.assignInitialTalent(student);
+    return student;
+  }
+  student.recruitTier = tier.name;
+  for(const {name: topic} of KP_OPTIONS) student.addKnowledge(topic, tier.knowledge);
+  window.TalentManager?.assignRecruitmentTalents(student, tier.talents);
   return student;
 }
 
@@ -1137,21 +1169,23 @@ function confirmAnnualIntake(count){
   const year = game.schoolYear();
   const retiring = retireSeniorStudents();
   game.qualification[year] = Object.fromEntries(COMPETITION_ORDER.map(name => [name, new Set()]));
+  const odds = getRecruitmentOdds(game);
   const rookies = [];
   for(let i = 0; i < game.annualIntake; i++){
-    const student = createSchoolStudent();
+    const student = createSchoolStudent(odds);
     game.students.push(student);
     student.triggerTalents('game_start', {});
-    rookies.push(student.name);
+    rookies.push(student);
   }
   game.lastIntakeYear = year;
   syncSeasonSchedule(game);
-  const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.join('、')}${retiring.length ? ` · 升高三退役 ${retiring.map(s => s.name).join('、')}` : ''}`;
+  const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.map(student => `${student.name}（${student.recruitTier}）`).join('、')}${retiring.length ? ` · 升高三退役 ${retiring.map(s => s.name).join('、')}` : ''}`;
   pushEvent({name: '新学年', description: summary, week: game.week});
   closeModal();
   saveGame(true);
   checkRandomEvents();
   saveGame(true);
+  showRecruitmentResults(rookies, `第 ${year + 1} 学年招生结果`);
 }
 
 function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake){
@@ -1217,7 +1251,8 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
     log(`对点招生：${recruited.name} 加入队伍`);
   }
   
-  for(let i = 0; i < student_count; i++) game.students.push(createSchoolStudent());
+  const odds = allowRecruits ? getRecruitmentOdds(game) : undefined;
+  for(let i = 0; i < student_count; i++) game.students.push(createSchoolStudent(odds));
   for(const student of game.students) student.entryYear = 0;
   game.updateWeather();
   getWeeklyTaskChoices(game);
@@ -1378,10 +1413,11 @@ window.onload = ()=>{
       }
     }
 
-    if (qs && qs.get('new') === '1' && !game.noipChallenge && window.tutorialManager) {
-      setTimeout(() => {
-        window.tutorialManager.start();
-      }, 500);
+    if(qs?.get('new') === '1' && !game.noipChallenge){
+      const startTutorial = () => setTimeout(() => window.tutorialManager?.start(), 500);
+      const recruits = game.students.filter(student => student.recruitTier);
+      if(recruits.length) showRecruitmentResults(recruits, '首届招生结果', startTutorial);
+      else startTutorial();
     }
   } else {
     // not index page: do nothing. start.html will call renderStartPageUI; end.html will call renderEndSummary.

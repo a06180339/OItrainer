@@ -491,6 +491,7 @@ function renderAll(){
       <div class="student-header">
         <div class="student-name">
           ${s.name}
+          ${RECRUIT_TIERS.some(tier => tier.name === s.recruitTier) ? `<span class="recruit-tier" data-tier="${s.recruitTier}">${s.recruitTier}</span>` : ''}
           ${game.endless ? `<span class="small muted">高${['一','二','三'][game.schoolYear() - (s.entryYear ?? 0)] || '一'}</span>` : ''}
           ${s.sick_weeks > 0 ? '<span class="warn" title="训练效率下降，压力累计加速" aria-label="训练效率下降，压力累计加速">[生病]</span>' : ''}
           ${hasTendency ? '<span class="warn">[退队倾向]</span>' : ''}
@@ -688,13 +689,52 @@ function showAnnualIntakeModal(){
     const count = index + 1;
     return `<option value="${count}" ${count === game.annualIntake ? 'selected' : ''}>${count} 人</option>`;
   }).join('');
+  const odds = getRecruitmentOdds(game);
   showModal(`<h3>第 ${year + 1} 学年招生</h3>
     ${retiring ? `<p>本学年有 ${retiring} 名队员升高三退役。</p>` : ''}
+    <p>每个名额抽一张卡。已获得的金、银、铜牌分别计 3、2、1 点，最多按 30 点提高稀有卡概率。</p>
+    <ul class="recruit-odds" aria-label="本届抽卡概率">
+      ${odds.map(({name, chance, talents}) => `<li><strong class="recruit-tier" data-tier="${name}">${name}</strong>
+        <span>${Number(chance.toFixed(1))}%</span><small>${talents} 个天赋</small></li>`).join('')}
+    </ul>
     <label for="annual-intake">本届招收高一选手</label>
     <select id="annual-intake">${options}</select>
-    <div class="modal-actions"><button class="btn" id="annual-intake-confirm">确认本届招生</button></div>`);
+    <div class="modal-actions"><button class="btn" id="annual-intake-confirm">确认并抽卡</button></div>`);
   $('annual-intake').focus();
   $('annual-intake-confirm').onclick = () => confirmAnnualIntake(Number($('annual-intake').value));
+}
+
+function showRecruitmentResults(students, title, onClose) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'recruit-results';
+  dialog.setAttribute('aria-labelledby', 'recruit-results-title');
+  dialog.innerHTML = `
+    <h2 id="recruit-results-title"></h2>
+    <ul class="recruit-results-grid"></ul>
+    <form method="dialog"><button class="btn" autofocus>继续</button></form>`;
+  dialog.querySelector('h2').textContent = title;
+  const cards = dialog.querySelector('ul');
+  for(const student of students){
+    const card = document.createElement('li');
+    card.dataset.tier = student.recruitTier;
+    card.innerHTML = `<span class="recruit-tier" data-tier="${student.recruitTier}">${student.recruitTier}</span>
+      <strong class="recruit-name"></strong>
+      <div class="small">思维 ${Math.round(student.thinking)} · 代码 ${Math.round(student.coding)} · 心理 ${Math.round(student.mental)}</div>
+      <small class="recruit-talents"></small>`;
+    card.querySelector('.recruit-name').textContent = student.name;
+    card.querySelector('.recruit-talents').textContent = student.talents.size ? Array.from(student.talents).join('、') : '暂无天赋';
+    cards.append(card);
+  }
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    onClose?.();
+  }, {once: true});
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+  document.body.append(dialog);
+  if(window.ChineseConverter?.shouldUseTraditionalChinese()){
+    window.ChineseConverter.convertElementToTraditional(dialog);
+  }
+  dialog.showModal();
 }
 
 function showModal(html){
