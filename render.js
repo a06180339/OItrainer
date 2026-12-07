@@ -340,7 +340,7 @@ function renderAll(){
   const date = game.getWeekDate();
   const dateLabel = date ? ` · ${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月${date.getUTCDate()}日当周` : '';
   $('header-week').innerText = `第 ${currWeek()} 周${dateLabel}`;
-  const plannedWeeks = Math.max(game.seasonWeeks, ...game.nationalTeamCompetitions.map(contest => contest.week));
+  const plannedWeeks = game.nationalTeamCompetitions.at(-1)?.week ?? game.seasonWeeks;
   $('info-season-weeks').textContent = plannedWeeks;
   $('footer-season-weeks').textContent = plannedWeeks;
   const challengeGoal = $('noip-challenge-goal');
@@ -1529,7 +1529,8 @@ function renderEndSummary(){
         ];
 
       const lastCompWeek = competitions.length ? Math.max(...competitions.map(c => Number(c.week) || 0)) : 0;
-      const maxWeeks = Math.max(week, lastCompWeek, o.noipChallenge ? NOIP_CHALLENGE.week : getSeasonMode(o.seasonMode).yearWeeks * 2);
+      const seasonWeeks = o.noipChallenge ? NOIP_CHALLENGE.week : getSeasonMode(o.seasonMode).yearWeeks * 2;
+      const maxWeeks = Math.max(week, lastCompWeek, o.nationalTeamCompetitions?.length ? 0 : seasonWeeks);
       
       const progressPercent = Math.min(100, (week / maxWeeks) * 100);
       

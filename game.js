@@ -1253,7 +1253,7 @@ window.onload = ()=>{
     }
     const lastContest = game.careerCompetitions.at(-1);
     if(!game.inNationalTeam && !game.seasonEndTriggered && lastContest?.name === 'NOI'
-      && lastContest.week === game.week && game.week > game.yearWeeks){
+      && lastContest.week === game.week && game.declinedNationalTeamWeek !== game.week){
       const gold = lastContest.entries.filter(entry => entry.medal === 'gold');
       if(gold.length){
         const {maxScore} = competitions.find(c => c.name === 'NOI' && c.week === game.week);
