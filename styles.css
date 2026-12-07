@@ -1732,3 +1732,40 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
 
 
 
+
+.honours-dialog {
+  box-sizing: border-box;
+  width: min(940px, calc(100% - 24px));
+  max-height: 90vh;
+  border: 0;
+  border-radius: 12px;
+  padding: clamp(14px, 3vw, 24px);
+  background: var(--card);
+  color: #222;
+  box-shadow: 0 16px 48px #0004;
+}
+.honours-dialog::backdrop { background: #14192399; }
+.honours-dialog h2, .honours-toolbar h3 { margin: 0; }
+.honours-toolbar { gap: 8px; margin-top: 20px; flex-wrap: wrap; }
+.honours-toolbar select { padding: 5px 8px; }
+.honours-chart { height: clamp(250px, 45vh, 360px); border-radius: 8px; overflow: hidden; }
+#end-honours[hidden], .honours-dialog [hidden] { display: none; }
+.honours-dialog details { margin-top: 12px; }
+.honours-dialog summary { cursor: pointer; }
+.honours-table { max-height: 230px; overflow: auto; margin-top: 6px; }
+.honours-achievements {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.honours-achievements li {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #dfe3e8;
+  border-radius: 8px;
+}
+.honours-achievements .honours-unlocked { border-color: #dfc180; background: #fff8e6; }

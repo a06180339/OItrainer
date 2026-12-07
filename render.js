@@ -1368,6 +1368,10 @@ function renderStartPageUI(){
 
 function getCareerOutcomeLabel(record, entry){
   if(entry.eligible === false) return entry.remark || '未参加';
+  if(typeof getCareerPrize === 'function' && PRIZE_LINE_RATIOS[record.name]){
+    const prize = getCareerPrize(record, entry);
+    return `${PRIZE_LABELS[prize] ?? '未获奖'} · ${entry.passed ? '晋级' : '未晋级'}`;
+  }
   const medal = {gold:'金牌', silver:'银牌', bronze:'铜牌'}[entry.medal];
   if(medal || record.medalLines) return medal || '未获得奖牌';
   return entry.remark || (entry.passed ? '晋级' : '未晋级');
@@ -1561,6 +1565,11 @@ function renderEndSummary(){
       } catch(e) {
         console.error('Failed to parse separate careerCompetitions from LS:', e);
       }
+    }
+    const honoursButton = document.getElementById('end-honours');
+    if(honoursButton){
+      honoursButton.hidden = false;
+      honoursButton.onclick = () => openHonours({...o, careerCompetitions: career ?? []});
     }
   if(career && career.length > 0){
       careerHtml += `<div style="margin-top:12px"><h4>📊 比赛生涯记录</h4></div>`;

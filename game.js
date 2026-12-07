@@ -1066,6 +1066,7 @@ function restoreGame(o){
     _globalRng.state1 = o.randomState.state1;
   }
 
+  if(typeof collectHonours === 'function') game.achievements = collectHonours(game).unlocked;
   getWeeklyTaskChoices(game);
 }
 
