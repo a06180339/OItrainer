@@ -720,6 +720,8 @@ function showRecruitmentResults(students, title, onClose) {
     card.innerHTML = `<span class="recruit-tier" data-tier="${student.recruitTier}">${student.recruitTier}</span>
       <strong class="recruit-name"></strong>
       <div class="small">思维 ${Math.round(student.thinking)} · 代码 ${Math.round(student.coding)} · 心理 ${Math.round(student.mental)}</div>
+      <div class="small recruit-knowledge">${KP_OPTIONS.map(({name}) =>
+        `<span>${name} ${student.getKnowledgeByType(name)}</span>`).join('')}</div>
       <small class="recruit-talents"></small>`;
     card.querySelector('.recruit-name').textContent = student.name;
     card.querySelector('.recruit-talents').textContent = student.talents.size ? Array.from(student.talents).join('、') : '暂无天赋';

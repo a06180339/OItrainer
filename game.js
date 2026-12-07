@@ -1112,12 +1112,13 @@ function startFromStartPage(){
   window.location.href = url;
 }
 
+// 能力区间相对省份与难度的基准值，知识区间相对新生的基础知识值。
 const RECRUIT_TIERS = [
-  {name: 'N',   odds: 44, medalBonus: -0.7, ability: -4, knowledge: 0, talents: 0},
-  {name: 'NR',  odds: 32, medalBonus: -0.1, ability:  0, knowledge: 1, talents: 1},
-  {name: 'SR',  odds: 17, medalBonus:  0.3, ability:  4, knowledge: 2, talents: 2},
-  {name: 'SSR', odds:  6, medalBonus:  0.4, ability:  8, knowledge: 4, talents: 3},
-  {name: 'UR',  odds:  1, medalBonus:  0.1, ability: 12, knowledge: 6, talents: 4}
+  {name: 'N',   odds: 44, medalBonus: -0.7, thinking: [-8, -5], coding: [-9, -5], mental: [-6, -4], knowledge: [0, 1],  talents: 0},
+  {name: 'NR',  odds: 32, medalBonus: -0.1, thinking: [-4, -1], coding: [-4, -1], mental: [-3, -1], knowledge: [2, 3],  talents: 1},
+  {name: 'SR',  odds: 17, medalBonus:  0.3, thinking: [0, 3],   coding: [0, 4],   mental: [0, 2],   knowledge: [4, 5],  talents: 2},
+  {name: 'SSR', odds:  6, medalBonus:  0.4, thinking: [4, 7],   coding: [5, 8],   mental: [3, 5],   knowledge: [6, 8],  talents: 3},
+  {name: 'UR',  odds:  1, medalBonus:  0.1, thinking: [8, 12],  coding: [9, 13],  mental: [6, 9],   knowledge: [9, 11], talents: 4}
 ];
 
 function getRecruitmentOdds(state) {
@@ -1138,18 +1139,19 @@ function getRecruitmentOdds(state) {
 function createSchoolStudent(odds) {
   const {min, max} = getProvinceAbilityRange(game.province_id, game.difficulty);
   const name = generateUniqueName({region: game.province_name, existingNames: game.students.map(student => student.name)});
-  const roll = (bonus = 0) => clamp(normal((min + max) / 2, (max - min) / 2.5) + bonus, 0, 100);
+  const baseline = (min + max) / 2;
+  const roll = range => range ? clampInt(baseline + uniformInt(...range), 0, 100)
+    : clamp(normal(baseline, (max - min) / 2.5), 0, 100);
   let ticket = odds ? getRandom() * 100 : 0;
   const tier = odds?.find(card => (ticket -= card.chance) < 0) ?? odds?.at(-1);
-  const bonus = tier?.ability ?? 0;
-  const student = new Student(name, roll(bonus), roll(bonus), roll(bonus / 2));
+  const student = new Student(name, roll(tier?.thinking), roll(tier?.coding), roll(tier?.mental));
   student.entryYear = game.schoolYear();
   if(!tier){
     window.TalentManager?.assignInitialTalent(student);
     return student;
   }
   student.recruitTier = tier.name;
-  for(const {name: topic} of KP_OPTIONS) student.addKnowledge(topic, tier.knowledge);
+  for(const {name: topic} of KP_OPTIONS) student.addKnowledge(topic, uniformInt(...tier.knowledge));
   window.TalentManager?.assignRecruitmentTalents(student, tier.talents);
   return student;
 }

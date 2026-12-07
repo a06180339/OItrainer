@@ -1829,4 +1829,6 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
 }
 .recruit-results-grid li[data-tier="SSR"] { border-color: #b59cdb; }
 .recruit-results-grid li[data-tier="UR"] { border-color: #dab557; background: #fffaf0; }
+.recruit-knowledge { display: flex; flex-wrap: wrap; gap: 3px 8px; }
+.recruit-knowledge span { white-space: nowrap; }
 .recruit-talents { color: #505763; }
