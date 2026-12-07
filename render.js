@@ -340,8 +340,8 @@ function renderAll(){
   const dateLabel = date ? ` · ${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月${date.getUTCDate()}日当周` : '';
   $('header-week').innerText = `第 ${currWeek()} 周${game.endless ? ` · 第 ${game.schoolYear() + 1} 学年` : ''}${dateLabel}`;
   const plannedWeeks = game.endless ? '—' : game.nationalTeamCompetitions.at(-1)?.week ?? game.seasonWeeks;
-  $('annual-intake-settings').hidden = !game.endless;
-  if(game.endless && document.activeElement !== $('annual-intake')) $('annual-intake').value = game.annualIntake;
+  $('annual-intake-settings').hidden = !game.awaitingAnnualIntake;
+  document.querySelector('.action-cards').inert = game.awaitingAnnualIntake;
   $('info-season-weeks').textContent = plannedWeeks;
   $('footer-season-weeks').textContent = plannedWeeks;
   const challengeGoal = $('noip-challenge-goal');
@@ -651,6 +651,23 @@ function renderAll(){
   } catch (e) {
     console.error('renderAll 繁体转换失败:', e);
   }
+}
+
+function showAnnualIntakeModal(){
+  if(!game.awaitingAnnualIntake) return;
+  const year = game.schoolYear();
+  const graduating = game.students.filter(s => s.active !== false && year - (s.entryYear ?? 0) >= 3).length;
+  const options = Array.from({length: 8}, (_, index) => {
+    const count = index + 1;
+    return `<option value="${count}" ${count === game.annualIntake ? 'selected' : ''}>${count} 人</option>`;
+  }).join('');
+  showModal(`<h3>第 ${year + 1} 学年招生</h3>
+    ${graduating ? `<p>本学年有 ${graduating} 名队员毕业。</p>` : ''}
+    <label for="annual-intake">本届招收高一选手</label>
+    <select id="annual-intake">${options}</select>
+    <div class="modal-actions"><button class="btn" id="annual-intake-confirm">确认本届招生</button></div>`);
+  $('annual-intake').focus();
+  $('annual-intake-confirm').onclick = () => confirmAnnualIntake(Number($('annual-intake').value));
 }
 
 function showModal(html){

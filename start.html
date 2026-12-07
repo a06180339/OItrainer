@@ -71,11 +71,6 @@
           <option value="endless">永久模式 · 每学年 52 周</option>
         </select>
         <p class="small muted">真实赛历从 9 月开学开始，每次行动推进一周。秋季打 CSP 和 NOIP，春季打省选，夏季打 NOI。</p>
-        <div id="start-intake-settings" hidden>
-          <label for="start-intake">每学年招收的高一人数</label>
-          <input id="start-intake" type="number" min="1" max="8" value="3">
-        </div>
-
         <div class="step-actions">
           <button class="btn" id="step1-next" style="min-width:180px;padding:10px 24px;font-size:16px;">下一步 →</button>
         </div>
@@ -143,11 +138,6 @@
 <script src="render.js"></script>
 <script src="debug.js"></script>
 <script>
-
-  const seasonSelect = document.getElementById('start-mode');
-  seasonSelect.addEventListener('change', () => {
-    document.getElementById('start-intake-settings').hidden = seasonSelect.value !== 'endless';
-  });
 
   // 移除对招生/学前培养状态的维护；仅提供渲染天赋网格的功能
   function renderTalentGrid(){

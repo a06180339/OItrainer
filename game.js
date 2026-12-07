@@ -587,6 +587,8 @@ function checkRandomEvents(){
 }
 
 function weeklyUpdate(weeks=1){
+  if(game.awaitingAnnualIntake) return;
+  if(game.endless) weeks = Math.min(weeks, (game.schoolYear() + 1) * game.yearWeeks + 1 - game.week);
   try{
     if(hasPendingRequiredEvents()){
       const msg = '存在未处理的事件卡片，请先处理所有可选择的事件再进行回合推进。';
@@ -654,7 +656,7 @@ function weeklyUpdate(weeks=1){
     const { income, expense } = game.settleWeek();
     log(`[第 ${game.week} 周财务] 学校拨款 +¥${income.toLocaleString()}，周开支 −¥${expense.toLocaleString()}`);
     game.week++;
-    if(game.endless && game.schoolYear() > game.lastIntakeYear) openSchoolYear();
+    if(game.awaitingAnnualIntake) syncSeasonSchedule(game);
     game.updateWeather();
     getWeeklyTaskChoices(game);
   }
@@ -731,6 +733,15 @@ function weeklyUpdate(weeks=1){
     }
   }catch(e){ console.error('weeklyUpdate trigger talents failed', e); }
 
+  if(game.awaitingAnnualIntake){
+    saveGame(true);
+    renderAll();
+    queueMicrotask(() => {
+      if(!document.getElementById('modal-root').childElementCount) showAnnualIntakeModal();
+    });
+    return;
+  }
+
   checkRandomEvents();
   saveGame(true);
   if (checkAndTriggerEnding()) {
@@ -741,6 +752,7 @@ function weeklyUpdate(weeks=1){
 }
 
 function safeWeeklyUpdate(weeks = 1) {
+  if(game.awaitingAnnualIntake) return;
   try{
     if(hasPendingRequiredEvents()){
       const msg = '存在未处理的事件卡片，请先处理所有可选择的事件再进行回合推进。';
@@ -768,8 +780,7 @@ function safeWeeklyUpdate(weeks = 1) {
   
   const current = currWeek();
   const next = competitions.find(c => c.week >= current && !game.completedCompetitions.has(game.competitionKey(c)));
-  const yearBoundary = game.endless ? (game.schoolYear() + 1) * game.yearWeeks + 1 : Infinity;
-  const advance = Math.min(weeks, next ? next.week - current : weeks, yearBoundary - current);
+  const advance = Math.min(weeks, next ? next.week - current : weeks);
   if(advance > 0) weeklyUpdate(advance);
 }
 
@@ -1074,8 +1085,7 @@ function startFromStartPage(){
   }
   
   const mode = document.getElementById('start-mode').value;
-  const intake = clampInt(Number(document.getElementById('start-intake').value) || 3, 1, 8);
-  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}&intake=${intake}`;
+  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}`;
   window.location.href = url;
 }
 
@@ -1089,7 +1099,9 @@ function createSchoolStudent(){
   return student;
 }
 
-function openSchoolYear(){
+function confirmAnnualIntake(count){
+  if(!game.awaitingAnnualIntake || !Number.isInteger(count) || count < 1 || count > 8) return;
+  game.annualIntake = count;
   const year = game.schoolYear();
   const graduated = game.students.filter(s => s.active !== false && year - (s.entryYear ?? 0) >= 3);
   for(const student of graduated) student.active = false;
@@ -1105,13 +1117,16 @@ function openSchoolYear(){
   syncSeasonSchedule(game);
   const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.join('、')}${graduated.length ? ` · 毕业 ${graduated.map(s => s.name).join('、')}` : ''}`;
   pushEvent({name: '新学年', description: summary, week: game.week});
-  log(summary);
+  closeModal();
+  saveGame(true);
+  checkRandomEvents();
+  saveGame(true);
 }
 
-function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake = 3){
+function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake){
   game = new GameState();
   game.seasonMode = Object.hasOwn(SEASON_MODES, seasonMode) ? seasonMode : 'classic';
-  game.annualIntake = clampInt(Number(annualIntake) || 3, 1, 8);
+  game.annualIntake = clampInt(Number(annualIntake) || student_count, 1, 8);
   syncSeasonSchedule(game);
   window.game = game;
   game.difficulty = clampInt(difficulty,1,3);
@@ -1280,11 +1295,7 @@ window.onload = ()=>{
     document.getElementById('action-train').onclick = trainStudentsUI;
     document.getElementById('action-study').onclick = selfStudyUI;
     document.getElementById('action-exchange').onclick = schoolExchangeUI;
-    document.getElementById('annual-intake').onchange = event => {
-      game.annualIntake = clampInt(Number(event.target.value) || game.annualIntake, 1, 8);
-      event.target.value = game.annualIntake;
-      saveGame(true);
-    };
+    document.getElementById('annual-intake-open').onclick = showAnnualIntakeModal;
     document.getElementById('action-entertain').onclick = ()=>{ entertainmentUI(); };
     document.getElementById('action-mock').onclick = ()=>{ holdMockContestUI(); };
     document.getElementById('action-outing').onclick = ()=>{ outingTrainingUI(); };
@@ -1305,6 +1316,10 @@ window.onload = ()=>{
     
     renderAll();
 
+    if(game.awaitingAnnualIntake){
+      showAnnualIntakeModal();
+      return;
+    }
     if(game.noipChallenge && typeof game.noipChallenge.success === 'boolean'){
       triggerGameEnding(game.noipChallenge.success ? 'NOIP 冲刺达成' : 'NOIP 冲刺未达成');
       return;
