@@ -349,8 +349,8 @@ function renderAll(){
   if(game.noipChallenge){
     challengeGoal.textContent = `NOIP 三周冲刺 · 目标 ${NOIP_CHALLENGE.minimumPasses} 人晋级，并保住全部 ${game.initial_students} 名队员。`;
   }
-  const {income, stipend, expense} = game.getWeeklyFinances();
-  $('info-week-finances').textContent = `本周拨款 +¥${income.toLocaleString()}（其中队员补助 ¥${stipend}） · 开支 −¥${expense.toLocaleString()}`;
+  const {income, stipend, expense, payroll} = game.getWeeklyFinances();
+  $('info-week-finances').textContent = `本周拨款 +¥${income.toLocaleString()}（其中队员补助 ¥${stipend}） · 开支 −¥${expense.toLocaleString()}${payroll ? `（教练工资 ¥${payroll}）` : ''}`;
   $('header-province').innerText = `省份: ${game.province_name} (${game.province_type})`;
   const headerBudgetEl = $('header-budget');
   if(headerBudgetEl) headerBudgetEl.innerText = `经费: ¥${game.budget}`;
@@ -492,7 +492,7 @@ function renderAll(){
         <div class="student-name">
           ${s.name}
           ${RECRUIT_TIERS.some(tier => tier.name === s.recruitTier) ? `<span class="recruit-tier" data-tier="${s.recruitTier}">${s.recruitTier}</span>` : ''}
-          ${game.endless ? `<span class="small muted">高${['一','二','三'][game.schoolYear() - (s.entryYear ?? 0)] || '一'}</span>` : ''}
+          <span class="small muted">高${['一','二','三'][game.studentGrade(s) - 1]}</span>
           ${s.sick_weeks > 0 ? '<span class="warn" title="训练效率下降，压力累计加速" aria-label="训练效率下降，压力累计加速">[生病]</span>' : ''}
           ${hasTendency ? '<span class="warn">[退队倾向]</span>' : ''}
           ${qualificationInfo.html}
@@ -502,6 +502,8 @@ function renderAll(){
         </div>
       </div>
       
+      <div class="small student-factors">训练 ×${(s.trainingFactor ?? 1).toFixed(2)}
+        · 解题速度 ×${(s.speedFactor ?? 1).toFixed(2)} · 比赛发挥 ×${(s.performanceFactor ?? 1).toFixed(2)}</div>
       <div class="student-details" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:6px;">
           <span style="font-size:12px;color:#718096;font-weight:600;">知识</span>
@@ -815,175 +817,125 @@ function closeModal(){
   root.innerHTML = '';
 }
 
-function trainStudentsUI(){
+function trainStudentsUI(draft = {tasks: new Map(), defaults: {}, intensity: 2}){
   const tasks = getWeeklyTaskChoices(game);
   const selectedList = TRAINING_LISTS.find(list => list.id === game.selectedTaskList) || TRAINING_LISTS[0];
-  const listOptions = TRAINING_LISTS.filter(list => game.unlockedTaskLists.includes(list.id))
-    .map(list => `<option value="${list.id}" ${list.id === selectedList.id ? 'selected' : ''}>${list.name} · ${list.min}–${list.max}</option>`).join('');
-  const taskCards = tasks.map((task, idx) => {
-    const boostStr = task.boosts.map(b => `${b.type}+${b.amount}`).join(' ');
-    const diffTag = renderDifficultyTag(task.difficulty);
-    return `
-    <div class="prov-card option-card task-card" data-idx="${idx}" style="min-width:200px;padding:12px;border-radius:6px;cursor:pointer;border:2px solid #ddd;">
-      <div class="card-title" style="font-weight:600;margin-bottom:4px">${task.name}</div>
-      <div class="small" style="margin:4px 0">难度: ${diffTag}</div>
-      <div class="card-desc small muted">${boostStr}</div>
-    </div>
-  `;
-  }).join('');
+  const unlocked = TRAINING_LISTS.filter(list => game.unlockedTaskLists.includes(list.id));
+  const options = unlocked.map(list =>
+    `<option value="${list.id}" ${list.id === selectedList.id ? 'selected' : ''}>${list.name} · ${list.min}–${list.max}</option>`).join('');
+  const taskCards = tasks.map((task, index) => `
+    <button type="button" class="option-card task-card" data-idx="${index}" aria-pressed="false">
+      <strong>${task.name}</strong>
+      <span class="small">难度 ${renderDifficultyTag(task.difficulty)}</span>
+      <span class="small muted">${task.boosts.map(boost => `${boost.type}+${boost.amount}`).join(' ')}</span>
+    </button>`).join('');
+  const tasksByKey = new Map(unlocked.flatMap(list =>
+    (game.weeklyTaskChoices[list.id] ?? []).map((task, index) => [`${list.id}:${index}`, task])));
+  const active = game.students.filter(student => student.active !== false);
+  let selectedIndex = draft.defaults[selectedList.id] ?? 0;
 
-  const intensityHtml = `
-    <div style="margin-top:8px;padding:0 4px;text-align:center;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;max-width:220px;margin-left:auto;margin-right:auto;">
-        <span class="small" style="color:#666;">轻度</span>
-        <span id="intensity-value" style="font-weight:700;font-size:16px;color:var(--accent);">中度</span>
-        <span class="small" style="color:#666;">重度</span>
-      </div>
-      <input type="range" id="intensity-slider" min="1" max="3" value="2" step="1"
-        style="width:220px;display:block;margin:0 auto;height:8px;border-radius:4px;outline:none;-webkit-appearance:none;appearance:none;background:linear-gradient(to right, #48bb78 0%, #ecc94b 50%, #f56565 100%);">
-    </div>
-    <ul id="training-pressure-preview" class="small"></ul>
-    <div id="intensity-warning" style="margin-top:12px;font-weight:700;text-align:center;display:none;"></div>
-    <div class="small muted" style="margin-top:6px;text-align:center;">强度影响压力和训练效果</div>
-  `;
-
-  showModal(`<h3>选择训练题目</h3>
+  showModal(`<h3>安排本周训练</h3>
     <label for="training-list">题单</label>
-    <select id="training-list">${listOptions}</select>
+    <select id="training-list">${options}</select>
     <button class="btn btn-ghost" id="training-store">购买题单</button>
-    <p class="small muted">每个题单本周随机抽取 6 道题，切换题单可查看各自的题目。</p>
-    <label class="block">可选题目</label>
-    <div id="train-task-grid" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;overflow-x:auto;max-height:300px;overflow-y:auto;">${taskCards}</div>
-    <div id="train-task-helper" class="small muted" style="margin-top:6px;display:none;color:#c53030;font-weight:700"></div>
-    <label class="block" style="margin-top:14px">训练强度</label>
-    ${intensityHtml}
-    <div class="modal-actions" style="margin-top:16px">
+    <p class="small muted">每个题单本周随机抽取 6 道题。</p>
+    <h4>全队默认题目</h4>
+    <div id="train-task-grid">${taskCards}</div>
+    <h4>分配学生</h4>
+    <p class="small muted">学生可以跟随全队默认题目，或选任一已解锁题单的本周题目。</p>
+    <ul class="training-student-assignments" id="training-assignments"></ul>
+    <label class="block" for="intensity-slider">训练强度 · <output id="intensity-value"></output></label>
+    <input type="range" id="intensity-slider" min="1" max="3" value="${draft.intensity}" step="1">
+    <ul id="training-pressure-preview" class="small"></ul>
+    <div id="intensity-warning" aria-live="polite"></div>
+    <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
       <button class="btn" id="train-confirm">开始训练（1周）</button>
     </div>`);
 
+  $('modal-root').querySelector('.dialog').addEventListener('keydown', event => {
+    if(event.key === 'Enter' && event.target.matches('button, select, input')) event.stopPropagation();
+  });
+  const taskButtons = Array.from(document.querySelectorAll('#train-task-grid .task-card'));
+  const assignments = $('training-assignments');
+  const getOverrides = () => new Map(active.flatMap(student => {
+    const task = tasksByKey.get(draft.tasks.get(student));
+    return task ? [[student, task]] : [];
+  }));
+
+  for(const [index, student] of active.entries()){
+    const item = document.createElement('li');
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    select.id = `training-student-${index}`;
+    label.htmlFor = select.id;
+    label.textContent = student.name;
+    select.add(new Option('跟随全队默认题目', ''));
+    for(const list of unlocked){
+      const group = document.createElement('optgroup');
+      group.label = list.name;
+      for(const [taskIndex, task] of (game.weeklyTaskChoices[list.id] ?? []).entries()){
+        group.append(new Option(`${task.name} · 难度 ${task.difficulty}`, `${list.id}:${taskIndex}`));
+      }
+      select.append(group);
+    }
+    const choice = draft.tasks.get(student);
+    select.value = tasksByKey.has(choice) ? choice : '';
+    select.onchange = () => {
+      draft.tasks.set(student, select.value);
+      updateTrainingPreview();
+    };
+    item.append(label, select);
+    assignments.append(item);
+  }
+
+  function updateTrainingPreview(){
+    for(const [index, button] of taskButtons.entries()){
+      button.classList.toggle('selected', index === selectedIndex);
+      button.setAttribute('aria-pressed', String(index === selectedIndex));
+    }
+    $('intensity-value').textContent = ['','轻度','中度','重度'][draft.intensity];
+    const result = calculateTrainingPressure(tasks[selectedIndex], draft.intensity, getOverrides());
+    $('training-pressure-preview').replaceChildren(...result.students.map(({name, taskName, current, predicted, effectiveness}) => {
+      const row = document.createElement('li');
+      const note = predicted >= 90 ? ' · 有退队风险' : predicted >= 70 ? ' · 高压' : '';
+      row.textContent = `${name} · ${taskName} · 压力 ${current.toFixed(1)} → ${predicted.toFixed(1)} · 题目吸收率约 ${Math.round(effectiveness * 100)}%${note}`;
+      return row;
+    }));
+    const warning = $('intensity-warning');
+    warning.style.color = result.hasQuitRisk ? '#c53030' : result.hasHighPressure ? '#a85609' : '#2f855a';
+    warning.textContent = result.hasQuitRisk ? '压力过大' : result.hasHighPressure ? '压力略大'
+      : result.students.length ? '压力尚可' : '暂无可训练队员';
+    $('train-confirm').disabled = !result.students.length;
+  }
+
+  taskButtons.forEach((button, index) => {
+    button.onclick = () => {
+      selectedIndex = draft.defaults[selectedList.id] = index;
+      updateTrainingPreview();
+    };
+  });
   $('training-list').onchange = event => {
     game.selectedTaskList = event.target.value;
     saveGame(true);
-    trainStudentsUI();
-  };
-  $('training-store').onclick = trainingStoreUI;
-
-  // 题目选择逻辑
-  const tCards = Array.from(document.querySelectorAll('#train-task-grid .task-card'));
-  if(tCards.length > 0) tCards[0].classList.add('selected');
-  tCards.forEach(c => {
-    c.onclick = () => {
-      tCards.forEach(x => { x.classList.remove('selected'); x.classList.remove('shake'); });
-      c.classList.add('selected');
-      const helper = $('train-task-helper'); if(helper){ helper.style.display='none'; helper.innerText=''; }
-      const grid = $('train-task-grid'); if(grid) grid.classList.remove('highlight-required');
-      updateIntensityWarning();
-    };
-  });
-
-  // 滑块控制逻辑
-  const slider = document.getElementById('intensity-slider');
-  const valueDisplay = document.getElementById('intensity-value');
-  
-  // 自定义滑块样式（适配不同浏览器）
-  const style = document.createElement('style');
-  style.textContent = `
-    #intensity-slider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 20px;
-      height: 20px;
-      border-radius: 50%;
-      background: white;
-      cursor: pointer;
-      border: 2px solid var(--accent);
-      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-    }
-    #intensity-slider::-moz-range-thumb {
-      width: 20px;
-      height: 20px;
-      border-radius: 50%;
-      background: white;
-      cursor: pointer;
-      border: 2px solid var(--accent);
-      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-    }
-    #intensity-slider::-webkit-slider-track {
-      height: 8px;
-      border-radius: 4px;
-    }
-    #intensity-slider::-moz-range-track {
-      height: 8px;
-      border-radius: 4px;
-    }
-  `;
-  document.head.appendChild(style);
-
-  function updateIntensityWarning() {
-    const intensity = parseInt(slider.value);
-    const intensityNames = ['', '轻度', '中度', '重度'];
-    valueDisplay.textContent = intensityNames[intensity];
-    
-    const taskBtn = document.querySelector('#train-task-grid .task-card.selected');
-    if(!taskBtn) return;
-    
-    const taskIdx = parseInt(taskBtn.dataset.idx);
-    const selectedTask = tasks[taskIdx];
-    
-    // 预计算压力变化
-    const warningDiv = document.getElementById('intensity-warning');
-    const result = calculateTrainingPressure(selectedTask, intensity);
-    warningDiv.style.display = 'block';
-    const preview = $('training-pressure-preview');
-    preview.replaceChildren(...result.students.map(({name, current, predicted, effectiveness}) => {
-      const row = document.createElement('li');
-      const abilityNote = predicted >= 90 ? ' · 有退队风险' : predicted >= 70 ? ' · 高压' : '';
-      row.textContent = `${name} · 压力 ${current.toFixed(1)} → ${predicted.toFixed(1)} · 题目吸收率约 ${Math.round(effectiveness * 100)}%${abilityNote}`;
-      return row;
-    }));
-    // 仅使用彩色文本展示简单状态（不显示背景或额外描述）
-    if(result.hasQuitRisk) {
-      warningDiv.style.color = '#c53030';
-      warningDiv.innerText = '压力过大';
-    } else if(result.hasHighPressure) {
-      warningDiv.style.color = '#d97706';
-      warningDiv.innerText = '压力略大';
-    } else {
-      warningDiv.style.color = '#2f855a';
-      warningDiv.innerText = '压力尚可';
-    }
-  }
-
-  slider.addEventListener('input', updateIntensityWarning);
-  updateIntensityWarning();
-
-  $('train-confirm').disabled = !game.students.some(s => s.active !== false);
-  $('train-confirm').onclick = () => {
-    let taskBtn = document.querySelector('#train-task-grid .task-card.selected');
-
-    if(!taskBtn) {
-      const helper = $('train-task-helper'); if(helper){ helper.style.display='block'; helper.innerText='请先选择一道训练题目以开始训练'; }
-      const grid = $('train-task-grid'); if(grid) grid.classList.add('highlight-required');
-      const first = document.querySelector('#train-task-grid .task-card');
-      if(first){ first.classList.add('shake'); setTimeout(()=>first.classList.remove('shake'), 900); try{ first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }catch(e){} }
-      return;
-    }
-
-    let taskIdx = parseInt(taskBtn.dataset.idx);
-    let selectedTask = tasks[taskIdx];
-    let intensity = parseInt(slider.value);
-    
     closeModal();
-    
-    trainStudentsWithTask(selectedTask, intensity);
-    
+    trainStudentsUI(draft);
+  };
+  $('training-store').onclick = () => { closeModal(); trainingStoreUI(draft); };
+  $('intensity-slider').oninput = event => {
+    draft.intensity = Number(event.target.value);
+    updateTrainingPreview();
+  };
+  $('train-confirm').onclick = () => {
+    if(!trainStudentsWithTask(tasks[selectedIndex], draft.intensity, getOverrides())) return;
+    closeModal();
     safeWeeklyUpdate(1);
     renderAll();
   };
+  updateTrainingPreview();
 }
 
-function trainingStoreUI(){
+function trainingStoreUI(draft){
   const lists = TRAINING_LISTS.map(list => {
     const owned = game.unlockedTaskLists.includes(list.id);
     const cost = Math.round(list.price * COST_MULTIPLIER);
@@ -992,7 +944,7 @@ function trainingStoreUI(){
   }).join('');
   showModal(`<h3>题单商店</h3><p>可用经费 ¥${Math.round(game.budget).toLocaleString()}</p><ul>${lists}</ul>
     <button class="btn btn-ghost" id="training-return">返回训练</button>`);
-  $('training-return').onclick = trainStudentsUI;
+  $('training-return').onclick = () => { closeModal(); trainStudentsUI(draft); };
   for(const button of document.querySelectorAll('.training-buy')){
     button.onclick = () => {
       const list = TRAINING_LISTS.find(item => item.id === button.dataset.list);
@@ -1003,8 +955,38 @@ function trainingStoreUI(){
       getWeeklyTaskChoices(game);
       saveGame(true);
       renderAll();
-      trainStudentsUI();
+      closeModal();
+      trainStudentsUI(draft);
     };
+  }
+}
+
+function gradeCoachesUI(){
+  const {salary, payroll} = game.getWeeklyFinances();
+  const hireCost = Math.round(GRADE_COACH.hireCost * COST_MULTIPLIER);
+  const bonus = Math.round((GRADE_COACH.trainingMultiplier - 1) * 100);
+  const counts = [0, 0, 0, 0];
+  for(const student of game.students){
+    if(student.active !== false) counts[game.studentGrade(student)]++;
+  }
+  showModal(`<h3>年级教练</h3>
+    <p>每个年级可聘一名教练，该年级做题训练、自习、集训和校际活动收益 +${bonus}%。教练管理年级，学生升学后按新年级享受增益。</p>
+    <p>签约费 ¥${hireCost.toLocaleString()}，每人每周工资 ¥${salary.toLocaleString()}。教练工资计入每周开支，工资不足时教练会离任。</p>
+    <p>当前经费 ¥${Math.floor(game.budget).toLocaleString()} · 每周教练工资 ¥${payroll.toLocaleString()}</p>
+    <ul class="grade-coach-list">${['一','二','三'].map((label, index) => {
+      const grade = index + 1;
+      const hired = game.gradeCoaches[grade];
+      const available = counts[grade] && game.budget >= GRADE_COACH.hireCost * COST_MULTIPLIER;
+      return `<li><div><strong>高${label}</strong> · ${counts[grade]} 名队员 · ${hired ? '已聘教练' : '暂无教练'}</div>
+        <button class="btn ${hired ? 'btn-ghost' : ''}" data-grade="${grade}" data-hire="${!hired}" ${!hired && !available ? 'disabled' : ''}>${hired ? '解聘' : '聘请'}</button></li>`;
+    }).join('')}</ul>
+    <button class="btn btn-ghost" id="grade-coach-close">关闭</button>`);
+  $('modal-root').querySelector('.dialog').addEventListener('keydown', event => {
+    if(event.key === 'Enter' && event.target.matches('button')) event.stopPropagation();
+  });
+  $('grade-coach-close').onclick = closeModal;
+  for(const button of document.querySelectorAll('.grade-coach-list [data-grade]')){
+    button.onclick = () => setGradeCoach(Number(button.dataset.grade), button.dataset.hire === 'true');
   }
 }
 

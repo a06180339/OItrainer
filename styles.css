@@ -341,8 +341,8 @@ th,td{padding:6px;border:1px solid #eee;text-align:center}
 .action-card:focus,.action-card:hover{box-shadow:0 4px 10px rgba(0,0,0,.06);outline:none}
 .action-card .card-title{font-weight:700;margin-bottom:6px}
 .action-card .card-desc{font-size:13px;color:var(--muted)}
-#action-upgrade-facilities{font:inherit;color:inherit;text-align:left}
-#action-upgrade-facilities:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:is(#action-upgrade-facilities, #action-grade-coach){font:inherit;color:inherit;text-align:left}
+:is(#action-upgrade-facilities, #action-grade-coach):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .action-card.empty{background:#f9fafb;border:1px dashed #eee;color:var(--muted)}
 
 /* 默认不显示空的预留事件卡片（JS 根据事件存在与否切换显示） */
@@ -1832,3 +1832,32 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
 .recruit-knowledge { display: flex; flex-wrap: wrap; gap: 3px 8px; }
 .recruit-knowledge span { white-space: nowrap; }
 .recruit-talents { color: #505763; }
+
+#train-task-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px;
+}
+#train-task-grid .task-card {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+.training-student-assignments, .grade-coach-list {
+  list-style: none;
+  padding: 0;
+}
+.training-student-assignments li, .grade-coach-list li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+.training-student-assignments li label { flex: 0 0 5.5em; }
+.training-student-assignments li select { flex: 1; min-width: 0; }
+#intensity-slider { display: block; width: min(100%, 240px); accent-color: var(--accent); }
+.student-factors { margin: 4px 0; }

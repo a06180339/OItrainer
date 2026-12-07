@@ -204,9 +204,16 @@ function getTrainingPressureChange(student, task, intensity, preview = false){
   return amount + (student.pressure_modifier || 0);
 }
 
-function calculateTrainingPressure(task, intensity){
-  const students = game.students.filter(s => s && s.active !== false).map(student => ({
+function getTrainingAssignments(task, individualTasks){
+  return game.students.filter(student => student && student.active !== false)
+    .map(student => ({student, task: individualTasks?.get(student) ?? task}))
+    .filter(assignment => assignment.task);
+}
+
+function calculateTrainingPressure(task, intensity, individualTasks){
+  const students = getTrainingAssignments(task, individualTasks).map(({student, task}) => ({
     name: student.name,
+    taskName: task.name,
     current: student.pressure,
     predicted: clamp(student.pressure + getTrainingPressureChange(student, task, intensity, true), 0, 100),
     effectiveness: calculateBoostMultiplier((student.thinking + student.coding) / 2, task.difficulty)
@@ -218,79 +225,52 @@ function calculateTrainingPressure(task, intensity){
   };
 }
 
-function trainStudentsWithTask(task, intensity) {
-  log(`开始做题训练：${task.name}（难度${task.difficulty}，强度${intensity===1?'轻':intensity===2?'中':'重'}）`);
-  const __before = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
-  
+function trainStudentsWithTask(defaultTask, intensity, individualTasks) {
+  if(game.awaitingAnnualIntake || hasPendingRequiredEvents()) return false;
+  const assignments = getTrainingAssignments(defaultTask, individualTasks);
+  if(!assignments.length) return false;
+
+  const problemNames = [...new Set(assignments.map(({task}) => task.name))].join('、');
+  const before = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
   const weeklyEffect = uniform(0.82, 1.16);
-  log(`本周训练状态 ×${weeklyEffect.toFixed(2)}`);
-  const trainingResults = [];
-  for(const s of game.students){
-    if(!s || s.active === false) continue;
-    s.comfort = getStudentComfort(s);
-    const pressureChange = getTrainingPressureChange(s, task, intensity);
+  const libraryMultiplier = game.facilities.getLibraryMultiplier();
+  const computerMultiplier = game.facilities.getComputerMultiplier();
+  const intensityFactor = intensity === 1 ? 0.7 : intensity === 3 ? 1.3 : 1;
+  log(`开始做题训练：${problemNames} · 本周训练状态 ×${weeklyEffect.toFixed(2)}`);
 
-    let sick_penalty = (s.sick_weeks > 0) ? 0.7 : 1.0;
-    
-    const studentAbility = (s.thinking + s.coding) / 2.0;
-    
-    const boostMultiplier = calculateBoostMultiplier(studentAbility, task.difficulty);
-    
-    const results = applyTaskBoosts(s, task);
-    
-    /* 资料库：训练效果（知识）乘区 */
-    const libraryMultiplier = game.facilities.getLibraryMultiplier();
-    
-    const intensityFactor = intensity === 1 ? 0.7 : intensity === 3 ? 1.3 : 1.0;
-    
-    // 应用知识点增加：基础效率加成 + 资料库加成 + 强度系数 + 生病惩罚
-    for(const boost of results.boosts) {
-      // 计算总的知识点增加（包含所有加成因素）
-      const totalBoost = Math.round(boost.actualAmount * libraryMultiplier * intensityFactor * sick_penalty * game.seasonGrowth * weeklyEffect * 0.53);
-      s.addKnowledge(boost.type, totalBoost);
-      // 更新 actualAmount 为实际增加量，以便日志正确显示
-      boost.actualAmount = totalBoost;
+  for(const {student, task} of assignments){
+    student.comfort = getStudentComfort(student);
+    const pressureChange = getTrainingPressureChange(student, task, intensity);
+    const trainingFactor = game.trainingMultiplier(student);
+    const sickFactor = student.sick_weeks > 0 ? 0.7 : 1;
+    const {boosts, multiplier} = applyTaskBoosts(student, task);
+    const baseEffect = game.seasonGrowth * weeklyEffect * intensityFactor * trainingFactor;
+
+    for(const boost of boosts){
+      boost.actualAmount = Math.round(boost.actualAmount * libraryMultiplier * sickFactor * baseEffect * 0.53);
+      student.addKnowledge(boost.type, boost.actualAmount);
     }
-    
-    /* 计算机：训练效果（思维/代码）乘区 */
-    const computerMultiplier = game.facilities.getComputerMultiplier();
-    
-    const abilityGainBase = game.seasonGrowth * weeklyEffect * boostMultiplier * intensityFactor * (1 - Math.min(0.6, s.pressure/200.0));
-    const thinkingGain = uniform(0.6, 1.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
-    const codingGain = uniform(1, 2.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
-    
-    s.addThinking(thinkingGain);
-    s.addCoding(codingGain);
-    
-    s.pressure = clamp(s.pressure + pressureChange, 0, 100);
-    s.pressure_modifier = 0;
 
-    trainingResults.push({
-      name: s.name,
-      multiplier: boostMultiplier,
-      boosts: results.boosts
-    });
+    const abilityGain = baseEffect * multiplier * computerMultiplier
+      * (1 - Math.min(0.6, student.pressure / 200)) * TRAINING_EFFECT_MULTIPLIER;
+    student.addThinking(uniform(0.6, 1.5) * abilityGain);
+    student.addCoding(uniform(1, 2.5) * abilityGain);
+    student.pressure = clamp(student.pressure + pressureChange, 0, 100);
+    student.pressure_modifier = 0;
+    const boostText = boosts.map(boost => `${boost.type}+${boost.actualAmount}`).join('、');
+    log(`  ${student.name} · ${task.name} · ${boostText}`);
   }
-  
-  game.weeks_since_entertainment += 1;
-  
-  log(`训练结束。题目：${task.name}`);
 
-  try{
-    if(typeof window !== 'undefined' && window.TalentManager && typeof window.TalentManager.tryAcquireTalent === 'function'){
-  for(let s of game.students){ if(s && s.active !== false) try{ window.TalentManager.tryAcquireTalent(s, (typeof intensity !== 'undefined' ? (intensity===3?0.8:(intensity===2?0.4:0.2)) : 0.4)); }catch(e){} }
-    }
-  }catch(e){ console.error('post-task-training tryAcquireTalent error', e); }
-  for(const result of trainingResults) {
-    const boostStrs = result.boosts.map(b => `${b.type}+${b.actualAmount}`).join(', ');
-    const effPercent = Math.round(result.multiplier * 100);
-    log(`  ${result.name}: 效率${effPercent}% [${boostStrs}]`);
+  for(const {student} of assignments){
+    try{
+      window.TalentManager?.tryAcquireTalent(student, [0, 0.2, 0.4, 0.8][intensity]);
+    }catch(error){ console.error('训练结束后获取天赋失败', error); }
   }
-  
-  const __after = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
-  if(__before && __after) __summarizeSnapshot(__before, __after, `做题训练：${task.name}`);
-
-  try{ game.lastTrainingFinishedWeek = game.week; }catch(e){}
+  game.weeks_since_entertainment++;
+  game.lastTrainingFinishedWeek = game.week;
+  const after = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
+  if(before && after) __summarizeSnapshot(before, after, `做题训练：${problemNames}`);
+  return true;
 }
 
 function simulateHiddenMockScore(s, diffIdx){
@@ -433,19 +413,19 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
     }
 
     const outfitEffectMult = (typeof OUTFIT_EFFECT_MULTIPLIER !== 'undefined' ? OUTFIT_EFFECT_MULTIPLIER : 1.0);
-    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * (game.seasonMode === 'classic' ? 0.75 : 0.57));
+    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57));
     s.knowledge_ds += knowledge_gain; 
     s.knowledge_graph += knowledge_gain; 
     s.knowledge_string += knowledge_gain; 
     s.knowledge_math += knowledge_gain; 
     s.knowledge_dp += knowledge_gain;
     
-    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * (game.seasonMode === 'classic' ? 0.75 : 0.57);
+    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57);
     s.thinking = (s.thinking || 0) + ability_gain;
     s.coding = (s.coding || 0) + ability_gain;
     s.mental = Math.min(100, s.mental + ability_gain * 0.5);
 
-    const pressure_delta = Math.floor(pressure_gain * (mismatch ? pressure_multiplier : 1.0) * game.facilities.getDormPressureMultiplier() * 0.92 * (typeof PRESSURE_INCREASE_MULTIPLIER !== 'undefined' ? PRESSURE_INCREASE_MULTIPLIER : 1.0));
+    const pressure_delta = pressure_gain * pressure_multiplier * game.facilities.getDormPressureMultiplier() * 0.92 * PRESSURE_INCREASE_MULTIPLIER;
     s.pressure = Math.min(100, Number(s.pressure||0) + pressure_delta);
     s.comfort -= 10;
 
@@ -509,7 +489,7 @@ function runSelfStudy(){
       distracted.push(student.name);
       continue;
     }
-    const gain = getSelfStudyGain() * (student.sick_weeks > 0 ? 0.6 : 1);
+    const gain = getSelfStudyGain() * (student.sick_weeks > 0 ? 0.6 : 1) * game.trainingMultiplier(student);
     for(const {name} of KP_OPTIONS) student.addKnowledge(name, gain);
   }
   const description = !active.length ? '本周没有在队学生。' : distracted.length
@@ -557,11 +537,11 @@ function advanceSchoolExchange(){
 
   for(const student of team){
     const sickFactor = student.sick_weeks > 0 ? 0.65 : 1;
-    const gain = (joint ? clamp(peerStrength / 60, 0.7, 1.3) : 0.65) * game.seasonGrowth * sickFactor;
+    const gain = (joint ? clamp(peerStrength / 60, 0.7, 1.3) : 0.65) * game.seasonGrowth * sickFactor * game.trainingMultiplier(student);
     student.addThinking((joint ? 1.2 : 0.65) * gain);
     student.addCoding((joint ? 1.4 : 0.5) * gain);
     for(const topic of exchange.topics) student.addKnowledge(topic, (joint ? 1.6 : 1) * gain);
-    student.pressure = clamp(student.pressure + (joint ? 4 : 2.5) * game.facilities.getDormPressureMultiplier(), 0, 100);
+    student.pressure = clamp(student.pressure + (joint ? 4 : 2.5) * game.facilities.getDormPressureMultiplier() * PRESSURE_INCREASE_MULTIPLIER, 0, 100);
   }
   for(const guest of exchange.guests){
     const improvement = team.length ? Math.max(0, Math.round(uniform(-1, 1.5) + strength / 30)) : 0;
@@ -674,7 +654,10 @@ function weeklyUpdate(weeks=1){
   }
   for(let i=0;i<weeks;i++){
     advanceSchoolExchange();
-    const { income, expense } = game.settleWeek();
+    const { income, expense, departedCoaches } = game.settleWeek();
+    for(const grade of departedCoaches){
+      pushEvent({name:'教练离任', description:`经费不足以支付工资，高${['一','二','三'][grade - 1]}教练已离任。`, week:game.week});
+    }
     log(`[第 ${game.week} 周财务] 学校拨款 +¥${income.toLocaleString()}，周开支 −¥${expense.toLocaleString()}`);
     game.week++;
     if(game.awaitingAnnualIntake) syncSeasonSchedule(game);
@@ -1039,6 +1022,11 @@ function restoreGame(o){
     const talents = Array.isArray(saved.talents) ? saved.talents
       : Object.keys(saved.talents || {}).filter(key => saved.talents[key]);
     student.talents = new Set(talents);
+    // 旧存档的缺失因子固定派生，读档时无需消耗比赛的随机序列。
+    const seed = Array.from(student.name ?? '').reduce((value, char) =>
+      (Math.imul(value, 31) + char.codePointAt(0)) >>> 0, 5381);
+    const rng = new SeededRandom(seed);
+    student.initializeFactors(() => rng.next());
     return student;
   });
   if(!game.awaitingAnnualIntake) retireSeniorStudents();
@@ -1114,11 +1102,11 @@ function startFromStartPage(){
 
 // 能力区间相对省份与难度的基准值，知识区间相对新生的基础知识值。
 const RECRUIT_TIERS = [
-  {name: 'N',   odds: 44, medalBonus: -0.7, thinking: [-8, -5], coding: [-9, -5], mental: [-6, -4], knowledge: [0, 1],  talents: 0},
-  {name: 'NR',  odds: 32, medalBonus: -0.1, thinking: [-4, -1], coding: [-4, -1], mental: [-3, -1], knowledge: [2, 3],  talents: 1},
-  {name: 'SR',  odds: 17, medalBonus:  0.3, thinking: [0, 3],   coding: [0, 4],   mental: [0, 2],   knowledge: [4, 5],  talents: 2},
-  {name: 'SSR', odds:  6, medalBonus:  0.4, thinking: [4, 7],   coding: [5, 8],   mental: [3, 5],   knowledge: [6, 8],  talents: 3},
-  {name: 'UR',  odds:  1, medalBonus:  0.1, thinking: [8, 12],  coding: [9, 13],  mental: [6, 9],   knowledge: [9, 11], talents: 4}
+  {name: 'N',   odds: 44, medalBonus: -0.7, thinking: [-8, -5], coding: [-9, -5], mental: [-6, -4], knowledge: [0, 1],  talents: 1},
+  {name: 'NR',  odds: 32, medalBonus: -0.1, thinking: [-4, -1], coding: [-4, -1], mental: [-3, -1], knowledge: [2, 3],  talents: 2},
+  {name: 'SR',  odds: 17, medalBonus:  0.3, thinking: [0, 3],   coding: [0, 4],   mental: [0, 2],   knowledge: [4, 5],  talents: 3},
+  {name: 'SSR', odds:  6, medalBonus:  0.4, thinking: [4, 7],   coding: [5, 8],   mental: [3, 5],   knowledge: [6, 8],  talents: 4},
+  {name: 'UR',  odds:  1, medalBonus:  0.1, thinking: [8, 12],  coding: [9, 13],  mental: [6, 9],   knowledge: [9, 11], talents: 5}
 ];
 
 function getRecruitmentOdds(state) {
@@ -1154,6 +1142,23 @@ function createSchoolStudent(odds) {
   for(const {name: topic} of KP_OPTIONS) student.addKnowledge(topic, uniformInt(...tier.knowledge));
   window.TalentManager?.assignRecruitmentTalents(student, tier.talents);
   return student;
+}
+
+function setGradeCoach(grade, hired){
+  if(game.awaitingAnnualIntake || !Number.isInteger(grade) || grade < 1 || grade > 3) return;
+  if(hired){
+    const hireCost = GRADE_COACH.hireCost * COST_MULTIPLIER;
+    const hasStudents = game.students.some(student => student.active !== false && game.studentGrade(student) === grade);
+    if(game.gradeCoaches[grade] || !hasStudents || game.budget < hireCost) return;
+    game.recordExpense(GRADE_COACH.hireCost, '聘请年级教练');
+    game.gradeCoaches[grade] = true;
+  } else {
+    delete game.gradeCoaches[grade];
+  }
+  saveGame(true);
+  renderAll();
+  closeModal();
+  gradeCoachesUI();
 }
 
 function retireSeniorStudents(){
@@ -1360,7 +1365,7 @@ window.onload = ()=>{
       if(!ok){ window.location.href = 'start.html'; return; }
     }
     
-    document.getElementById('action-train').onclick = trainStudentsUI;
+    document.getElementById('action-train').onclick = () => trainStudentsUI();
     document.getElementById('action-study').onclick = selfStudyUI;
     document.getElementById('action-exchange').onclick = schoolExchangeUI;
     document.getElementById('annual-intake-open').onclick = showAnnualIntakeModal;
@@ -1368,6 +1373,7 @@ window.onload = ()=>{
     document.getElementById('action-mock').onclick = ()=>{ holdMockContestUI(); };
     document.getElementById('action-outing').onclick = ()=>{ outingTrainingUI(); };
     document.getElementById('action-upgrade-facilities').onclick = showFacilityUpgradeModal;
+    document.getElementById('action-grade-coach').onclick = gradeCoachesUI;
     document.getElementById('action-resign').onclick = ()=>{ resignUI(); };
     
     document.querySelectorAll('.btn.upgrade').forEach(b => {

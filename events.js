@@ -83,9 +83,9 @@
           for(let s of c.game.students){
             if(!s || s.active === false) continue;
             s.comfort_modifier = (s.comfort_modifier || 0) - 30;
-            s.pressure_modifier = (s.pressure_modifier || 0) + 20;
+            s.pressure_modifier = (s.pressure_modifier || 0) + 20 * PRESSURE_INCREASE_MULTIPLIER;
           }
-          const msg = `沙尘暴来袭，舒适度 -30%，全体学生压力 +20%`;
+          const msg = `沙尘暴来袭，舒适度 -30%，全体学生压力 +${20 * PRESSURE_INCREASE_MULTIPLIER}`;
           log && log(`[沙尘暴] ${msg}`);
           window.pushEvent && window.pushEvent({ name:'沙尘暴', description: msg, week: c.game.week });
         }
@@ -322,16 +322,16 @@
           for(const s of c.game.students){
             if(!s || s.active === false) continue;
             // 使用 modifier
-            s.pressure_modifier = (s.pressure_modifier || 0) + 20;
+            s.pressure_modifier = (s.pressure_modifier || 0) + 20 * PRESSURE_INCREASE_MULTIPLIER;
             try{ 
               if(typeof s.triggerTalents === 'function'){ 
-                s.triggerTalents('pressure_change', { source: 'forgot_checker', amount: 20 }); 
+                s.triggerTalents('pressure_change', { source: 'forgot_checker', amount: 20 * PRESSURE_INCREASE_MULTIPLIER });
               } 
             }catch(e){ 
               console.error('triggerTalents pressure_change', e); 
             }
           }
-          const msg = `练习时构造题忘放checker，全体学生压力 +20`;
+          const msg = `练习时构造题忘放checker，全体学生压力 +${20 * PRESSURE_INCREASE_MULTIPLIER}`;
           c.log && c.log(`[构造题忘放checker] ${msg}`);
           window.pushEvent && window.pushEvent({ name:'构造题忘放checker', description: msg, week: c.game.week });
           // 清理训练结束标志，避免本事件在同一周再次触发
@@ -442,7 +442,7 @@
             if (s && s.active === false) continue;
             // 使用 modifier
             const comfortDec = c.utils.uniformInt(2, 5);
-            const pressureInc = c.utils.uniformInt(1, 4);
+            const pressureInc = c.utils.uniformInt(1, 4) * PRESSURE_INCREASE_MULTIPLIER;
             s.comfort_modifier = (s.comfort_modifier || 0) - comfortDec;
             s.pressure_modifier = (s.pressure_modifier || 0) + pressureInc;
             s.mental = Math.max(0, (s.mental || 100) - c.utils.uniformInt(1, 3));
@@ -517,8 +517,8 @@
                   s.thinking = (s.thinking || 0) + 1;
                   s.coding = (s.coding || 0) + 1;
                   // 使用 modifier
-                  s.pressure_modifier = (s.pressure_modifier || 0) + 2;
-                  try{ if(typeof s.triggerTalents === 'function'){ s.triggerTalents('pressure_change', { source: 'exchange_invite', amount: 2 }); } }catch(e){ console.error('triggerTalents pressure_change', e); }
+                  s.pressure_modifier = (s.pressure_modifier || 0) + 2 * PRESSURE_INCREASE_MULTIPLIER;
+                  try{ if(typeof s.triggerTalents === 'function'){ s.triggerTalents('pressure_change', { source: 'exchange_invite', amount: 2 * PRESSURE_INCREASE_MULTIPLIER }); } }catch(e){ console.error('triggerTalents pressure_change', e); }
                 }
                 // 推送事件卡说明：显示选择结果和造成的影响
                 const desc = `接受友校交流：经费 -¥5000，学生能力小幅提升，压力略增`;
@@ -599,6 +599,7 @@
                 // 创建新学生实例
                 try{
                   const s = new Student(newStudentName, newThinking, newCoding, newMental);
+                  s.entryYear = c.game.schoolYear();
                   s.pressure = 30;
                   s.comfort = 80;
                   s.active = true;
@@ -691,7 +692,7 @@
                 c.game.reputation = Math.min(100, c.game.reputation + 10);
                 for (const s of c.game.students) if (s.active) {
                   // 使用 modifier
-                  s.pressure_modifier = (s.pressure_modifier || 0) + 10;
+                  s.pressure_modifier = (s.pressure_modifier || 0) + 10 * PRESSURE_INCREASE_MULTIPLIER;
                 }
                 // give a modest monetary boost scaled by reputation
                 const baseGain = c.utils.uniformInt(2000, 8000);
@@ -699,7 +700,7 @@
                 const repBonus = (typeof MEDIA_REP_BONUS !== 'undefined') ? MEDIA_REP_BONUS : 0.4;
                 const gain = Math.round(baseGain * (1.0 + (rep / 100.0) * repBonus));
                 c.game.budget = (c.game.budget || 0) + gain;
-                const desc = `高调宣传：声誉 +10，学生压力 +10，经费 +¥${gain}`;
+                const desc = `高调宣传：声誉 +10，学生压力 +${10 * PRESSURE_INCREASE_MULTIPLIER}，经费 +¥${gain}`;
                 window.pushEvent && window.pushEvent({ name: '选择结果', description: desc, week: c.game.week });
               }
             },
@@ -732,9 +733,9 @@
                 c.game.budget += gain;
                 for (const s of c.game.students) if (s.active) {
                   // 使用 modifier
-                  s.pressure_modifier = (s.pressure_modifier || 0) + 10;
+                  s.pressure_modifier = (s.pressure_modifier || 0) + 10 * PRESSURE_INCREASE_MULTIPLIER;
                 }
-                const desc = `参加商业活动：经费 +¥${gain}，学生压力 +10`;
+                const desc = `参加商业活动：经费 +¥${gain}，学生压力 +${10 * PRESSURE_INCREASE_MULTIPLIER}`;
                 window.pushEvent && window.pushEvent({ name: '选择结果', description: desc, week: c.game.week });
               }
             },
@@ -846,7 +847,7 @@
                     c.log && c.log(`[挽留成功] ${msg}`);
                     window.pushEvent && window.pushEvent({ name: '挽留成功', description: msg, week: c.game.week });
                   } else {
-                    // failure: student leaves, reputation -20, other students pressure +10
+                    // 挽留失败会降低声誉，并增加留队队员的压力。
                     try{ if(typeof stud.triggerTalents === 'function') stud.triggerTalents('quit', { reason: 'poached' }); }catch(e){}
                     for(let i = c.game.students.length - 1; i >= 0; i--){
                       if(c.game.students[i] && c.game.students[i].name === stud.name){ c.game.students.splice(i,1); break; }
@@ -856,9 +857,9 @@
                     for(const s of c.game.students){ 
                       if(!s || s.active === false) continue; 
                       // 使用 modifier
-                      s.pressure_modifier = (s.pressure_modifier || 0) + 10;
+                      s.pressure_modifier = (s.pressure_modifier || 0) + 10 * PRESSURE_INCREASE_MULTIPLIER;
                     }
-                    const msg = `${stud.name} 被挖走，声誉 -20，队内压力 +10`;
+                    const msg = `${stud.name} 被挖走，声誉 -20，队内压力 +${10 * PRESSURE_INCREASE_MULTIPLIER}`;
                     c.log && c.log(`[挽留失败] ${msg}`);
                     window.pushEvent && window.pushEvent({ name: '挽留失败', description: msg, week: c.game.week });
                   }
