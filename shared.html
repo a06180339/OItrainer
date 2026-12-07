@@ -154,6 +154,11 @@
       if (banner) banner.style.display = 'block';
 
       const o = sharedData.gameState;
+      if(Number.isInteger(o.noipChallenge?.seed)){
+        const play = document.getElementById('shared-play');
+        play.textContent = '用同一开局挑战';
+        play.onclick = () => { window.location.href = getNoipChallengeUrl(o.noipChallenge.seed); };
+      }
       
       // 基本信息
       const active = (o.students || []).filter(s => s && s.active !== false).length;
@@ -305,17 +310,12 @@
         timelineHtml += `<div style="margin-top:12px"><h4>📅 时间轴进度</h4></div>`;
         timelineHtml += `<div style="margin-top:8px;padding:12px;background:#f9f9f9;border-radius:8px">`;
         
-        const competitions = (typeof window !== 'undefined' && Array.isArray(window.competitions) && window.competitions.length > 0)
-          ? window.competitions.slice().sort((a, b) => a.week - b.week)
-          : [
-            { name: 'CSP-S1', week: 6 }, { name: 'CSP-S2', week: 10 }, { name: 'NOIP', week: 14 },
-            { name: '省选', week: 18 }, { name: 'NOI', week: 22 }, { name: 'CSP-S1', week: 26 },
-            { name: 'CSP-S2', week: 30 }, { name: 'NOIP', week: 34 }, { name: '省选', week: 38 },
-            { name: 'NOI', week: 42 }
-          ];
-
-        const lastCompWeek = competitions.length ? Math.max(...competitions.map(c => Number(c.week) || 0)) : 0;
-        const maxWeeks = Math.max(week, lastCompWeek, typeof SEASON_WEEKS !== 'undefined' ? SEASON_WEEKS : 40);
+        const nationalTeamCompetitions = (Array.isArray(o.nationalTeamCompetitions) ? o.nationalTeamCompetitions : [])
+          .filter(c => c && COMPETITION_SCHEDULE.some(def => def.nationalTeam && def.name === c.name) && Number.isInteger(c.week));
+        const schedule = buildSeasonSchedule(o.seasonMode, nationalTeamCompetitions, o.noipChallenge);
+        const lastCompWeek = Math.max(...schedule.map(c => c.week));
+        const seasonWeeks = o.noipChallenge ? NOIP_CHALLENGE.week : getSeasonMode(o.seasonMode).yearWeeks * 2;
+        const maxWeeks = Math.max(week, lastCompWeek, seasonWeeks);
         const progressPercent = Math.min(100, (week / maxWeeks) * 100);
         
         timelineHtml += `<div style="position:relative;height:20px;background:#e0e0e0;border-radius:10px;margin-bottom:12px">`;
@@ -324,7 +324,7 @@
         timelineHtml += `</div>`;
         
         timelineHtml += `<div style="position:relative;height:30px">`;
-        for (let comp of competitions) {
+        for (let comp of schedule) {
           const position = (comp.week / maxWeeks) * 100;
           const isPast = comp.week <= week;
           const pinColor = isPast ? '#4caf50' : '#ffc107';
@@ -377,6 +377,8 @@
       
       // 渲染完整信息
       el.innerHTML = `
+        ${o.noipChallenge ? `<h3>NOIP 三周冲刺 · ${o.noipChallenge.success ? '达成' : '未达成'}</h3>
+          <p>晋级 ${Number(o.noipChallenge.passed) || 0} 人 · 留队 ${active}/${initial} 人</p>` : ''}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
           <div>
             <h4>📈 基本信息</h4>

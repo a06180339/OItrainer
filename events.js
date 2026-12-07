@@ -26,7 +26,7 @@
         id: 'typhoon',
         name: '台风',
         description: '台风来袭，舒适度和经费受损',
-        check: c => shouldTriggerWeatherEvent(c.game.province_name, c.game.week, 'typhoon'),
+        check: c => shouldTriggerWeatherEvent(c.game.province_climate || c.game.province_name, c.game.week, 'typhoon', c.game.season),
         run: c => {
           for(let s of c.game.students){
             if(!s || s.active === false) continue;
@@ -45,7 +45,7 @@
         id: 'severe_convective',
         name: '强对流天气',
         description: '强对流天气来袭，舒适度下降，学生压力略降',
-        check: c => shouldTriggerWeatherEvent(c.game.province_name, c.game.week, 'severe_convective'),
+        check: c => shouldTriggerWeatherEvent(c.game.province_climate || c.game.province_name, c.game.week, 'severe_convective', c.game.season),
         run: c => {
           for(let s of c.game.students){
             if(!s || s.active === false) continue;
@@ -63,7 +63,7 @@
         id: 'hail',
         name: '冰雹',
         description: '冰雹灾害造成经费损失',
-        check: c => shouldTriggerWeatherEvent(c.game.province_name, c.game.week, 'hail'),
+        check: c => shouldTriggerWeatherEvent(c.game.province_climate || c.game.province_name, c.game.week, 'hail', c.game.season),
         run: c => {
           const loss = utils.uniformInt(20000, 40000);
           c.game.recordExpense(loss, '冰雹损失');
@@ -78,7 +78,7 @@
         id: 'sandstorm',
         name: '沙尘暴',
         description: '沙尘暴来袭，舒适度下降，学生压力上升',
-        check: c => shouldTriggerWeatherEvent(c.game.province_name, c.game.week, 'sandstorm'),
+        check: c => shouldTriggerWeatherEvent(c.game.province_climate || c.game.province_name, c.game.week, 'sandstorm', c.game.season),
         run: c => {
           for(let s of c.game.students){
             if(!s || s.active === false) continue;
@@ -104,7 +104,7 @@
           const sickList = [];
           for(let s of c.game.students){
             if(!s || s.active === false || s.sick_weeks > 0) continue;
-            let pr = BASE_SICK_PROB + Math.max(0, (30 - comfort)/50);
+            let pr = BASE_SICK_PROB + Math.max(0, (30 - comfort) / 50) + Math.max(0, s.pressure - 60) * 0.001;
             if(c.game.temperature < EXTREME_COLD_THRESHOLD || c.game.temperature > EXTREME_HOT_THRESHOLD){
               pr += SICK_PROB_FROM_COLD_HOT;
             }
@@ -614,7 +614,7 @@
                   
                   // 自动晋级下场比赛：将学生加入当前赛季所有已有晋级资格的比赛
                   try{
-                    const halfBoundary = (typeof WEEKS_PER_HALF !== 'undefined') ? WEEKS_PER_HALF : Math.floor((typeof SEASON_WEEKS !== 'undefined' ? SEASON_WEEKS : 26) / 2);
+                    const halfBoundary = c.game.yearWeeks;
                     const halfIndex = (c.game.week > halfBoundary) ? 1 : 0;
                     
                     if(c.game.qualification && c.game.qualification[halfIndex]){
@@ -760,7 +760,7 @@
             if(!c.game || !Array.isArray(c.game.careerCompetitions) || !Array.isArray(c.game.students)) return false;
             
             // 只在高一（第一年）触发，高二不触发
-            const weeksPerHalf = (typeof WEEKS_PER_HALF !== 'undefined') ? WEEKS_PER_HALF : 16;
+            const weeksPerHalf = c.game.yearWeeks;
             if(c.game.week > weeksPerHalf) return false;
             
             const recentWindow = Math.max(1, (c.game.week || 0) - 2); // 近期两周内的比赛成绩触发概率

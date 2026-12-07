@@ -35,7 +35,7 @@ function debugzak() {
   game.budget = 1000000;
   console.log('✅ [调试] 已设置经费：¥1,000,000');
   
-  const secondYearNOI = competitions.find(c => c.name === 'NOI' && c.week > WEEKS_PER_HALF);
+  const secondYearNOI = competitions.find(c => c.name === 'NOI' && c.week > game.yearWeeks);
   const targetWeek = secondYearNOI ? secondYearNOI.week - 1 : 27;
   
   if(game.week < targetWeek) {
@@ -62,7 +62,7 @@ function debugzak() {
   }
   
   for(let comp of competitions) {
-    if(comp.week < targetWeek && comp.week > WEEKS_PER_HALF) {
+    if(comp.week < targetWeek && comp.week > game.yearWeeks) {
       const key = `${halfIndex}_${comp.name}_${comp.week}`;
       game.completedCompetitions.add(key);
     }

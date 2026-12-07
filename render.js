@@ -22,7 +22,7 @@ function getStudentQualificationStatus(student) {
   
   try {
     // 确定当前是第几个赛季（上半年还是下半年）
-    const currentHalf = (game.week > (typeof WEEKS_PER_HALF !== 'undefined' ? WEEKS_PER_HALF : 16)) ? 1 : 0;
+    const currentHalf = (game.week > game.yearWeeks) ? 1 : 0;
     
     // 获取所有比赛，按周数排序
     const sortedComps = (typeof competitions !== 'undefined' && Array.isArray(competitions)) 
@@ -337,7 +337,19 @@ function renderAll(){
     window._renderAllCleanupDone = true;
   }
   
-  $('header-week').innerText = `第 ${currWeek()} 周`;
+  const date = game.getWeekDate();
+  const dateLabel = date ? ` · ${date.getUTCFullYear()}年${date.getUTCMonth() + 1}月${date.getUTCDate()}日当周` : '';
+  $('header-week').innerText = `第 ${currWeek()} 周${dateLabel}`;
+  const plannedWeeks = Math.max(game.seasonWeeks, ...game.nationalTeamCompetitions.map(contest => contest.week));
+  $('info-season-weeks').textContent = plannedWeeks;
+  $('footer-season-weeks').textContent = plannedWeeks;
+  const challengeGoal = $('noip-challenge-goal');
+  challengeGoal.hidden = !game.noipChallenge;
+  if(game.noipChallenge){
+    challengeGoal.textContent = `NOIP 三周冲刺 · 目标 ${NOIP_CHALLENGE.minimumPasses} 人晋级，并保住全部 ${game.initial_students} 名队员。`;
+  }
+  const {income, expense} = game.getWeeklyFinances();
+  $('info-week-finances').textContent = `本周拨款 +¥${income.toLocaleString()} · 开支 −¥${expense.toLocaleString()}`;
   $('header-province').innerText = `省份: ${game.province_name} (${game.province_type})`;
   const headerBudgetEl = $('header-budget');
   if(headerBudgetEl) headerBudgetEl.innerText = `经费: ¥${game.budget}`;
@@ -466,7 +478,7 @@ function renderAll(){
           ${qualificationInfo.html}
         </div>
         <div class="student-status">
-          <span class="label-pill ${pressureClass}">压力: ${pressureLevel}</span>
+          <span class="label-pill ${pressureClass}">压力 ${Number(s.pressure || 0).toFixed(1)}/100 · ${pressureLevel}</span>
         </div>
       </div>
       
@@ -586,7 +598,7 @@ function renderAll(){
   const sortedComps = Array.isArray(competitions) ? competitions.slice().sort((a,b)=>a.week - b.week) : [];
   for (let comp of sortedComps) {
     if (comp.week === currWeek()) {
-      const half = (currWeek() > WEEKS_PER_HALF) ? 1 : 0;
+      const half = (currWeek() > game.yearWeeks) ? 1 : 0;
       const key = `${half}_${comp.name}_${comp.week}`;
       if (!game.completedCompetitions || !game.completedCompetitions.has(key)) {
         compNow = comp;
@@ -740,6 +752,7 @@ function trainStudentsUI(){
       <input type="range" id="intensity-slider" min="1" max="3" value="2" step="1"
         style="width:220px;display:block;margin:0 auto;height:8px;border-radius:4px;outline:none;-webkit-appearance:none;appearance:none;background:linear-gradient(to right, #48bb78 0%, #ecc94b 50%, #f56565 100%);">
     </div>
+    <ul id="training-pressure-preview" class="small"></ul>
     <div id="intensity-warning" style="margin-top:12px;font-weight:700;text-align:center;display:none;"></div>
     <div class="small muted" style="margin-top:6px;text-align:center;">强度影响压力和训练效果</div>
   `;
@@ -822,6 +835,13 @@ function trainStudentsUI(){
     const warningDiv = document.getElementById('intensity-warning');
     const result = calculateTrainingPressure(selectedTask, intensity);
     warningDiv.style.display = 'block';
+    const preview = $('training-pressure-preview');
+    preview.replaceChildren(...result.students.map(({name, current, predicted, effectiveness}) => {
+      const row = document.createElement('li');
+      const abilityNote = predicted >= 90 ? ' · 有退队风险' : predicted >= 70 ? ' · 高压' : '';
+      row.textContent = `${name} · 压力 ${current.toFixed(1)} → ${predicted.toFixed(1)} · 题目吸收率约 ${Math.round(effectiveness * 100)}%${abilityNote}`;
+      return row;
+    }));
     // 仅使用彩色文本展示简单状态（不显示背景或额外描述）
     if(result.hasQuitRisk) {
       warningDiv.style.color = '#c53030';
@@ -857,10 +877,7 @@ function trainStudentsUI(){
     
     trainStudentsWithTask(selectedTask, intensity);
     
-    let nextComp = competitions.find(c => c.week > currWeek());
-    let weeksToComp = nextComp ? (nextComp.week - currWeek()) : Infinity;
-    let advance = Math.min(1, weeksToComp);
-    safeWeeklyUpdate(advance);
+    safeWeeklyUpdate(1);
     renderAll();
   };
 }
@@ -874,11 +891,13 @@ function holdMockContestUI(){
     `<option value="${idx}">${type.displayName} (${type.numProblems}题)</option>`
   ).join('');
   
+  const active = game.students.filter(s => s.active !== false);
   let kpHtml = KP_OPTIONS.map(k=>`<label style="margin-right:8px"><input type="checkbox" class="kp-option" value="${k.name}"> ${k.name}</label>`).join("<br/>");
   
   showModal(`<h3>配置模拟赛（1周）</h3>
     <div><label class="block">比赛类型</label>
       <select id="mock-purchase">
+        <option value="practice">OI 模拟（免费，4 道部分分题）</option>
         <option value="0">网赛（免费）</option>
         <option value="1">付费比赛（可选难度和tag）</option>
       </select>
@@ -894,6 +913,16 @@ function holdMockContestUI(){
     </div>
     <div id="mock-questions-container" style="margin-top:8px">
     </div>
+    <div style="margin-top:12px">
+      <label class="block" for="mock-coached-student">给一名学生定赛前策略</label>
+      <select id="mock-coached-student"><option value="">自主发挥</option></select>
+      <select id="mock-strategy" aria-label="赛前策略" hidden>
+        <option value="partial">先拿部分分</option>
+        <option value="rotate">卡题就换</option>
+        <option value="review">留时间检查</option>
+      </select>
+      <p class="small muted" id="mock-strategy-description" hidden></p>
+    </div>
     <div class="modal-actions" style="margin-top:10px">
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
       <button class="btn" id="mock-submit">开始模拟赛（1周）</button>
@@ -902,7 +931,11 @@ function holdMockContestUI(){
   function updateQuestions(){
     const isPurchased = $('mock-purchase').value === "1";
     
-    if(isPurchased){
+    if($('mock-purchase').value === 'practice'){
+      $('mock-difficulty-container').style.display = 'none';
+      $('mock-online-container').style.display = 'none';
+      $('mock-questions-container').innerHTML = '<p class="small">题目难度按队伍当前水平生成。赛后可复盘暴力分、换题和失误。</p>';
+    } else if(isPurchased){
       $('mock-difficulty-container').style.display = 'block';
       $('mock-online-container').style.display = 'none';
       
@@ -927,7 +960,25 @@ function holdMockContestUI(){
   }
   
   updateQuestions();
-  
+
+  for(const [index, student] of active.entries()){
+    $('mock-coached-student').add(new Option(student.name, index));
+  }
+
+  function updateCoaching(){
+    const enabled = $('mock-coached-student').value !== '';
+    $('mock-strategy').hidden = !enabled;
+    const hint = $('mock-strategy-description');
+    hint.hidden = !enabled;
+    hint.textContent = {
+      partial: '部分分赛制里，优先把当天各题的暴力解交上去。',
+      rotate: '同一道题卡到 30 分钟，就先看看其他题。',
+      review: '最后 30 分钟优先复查已有分数的题，降低挂分风险。'
+    }[$('mock-strategy').value];
+  }
+  $('mock-coached-student').onchange = updateCoaching;
+  $('mock-strategy').onchange = updateCoaching;
+
   $('mock-purchase').onchange = updateQuestions;
   $('mock-difficulty').onchange = updateQuestions;
   $('mock-contest-type').onchange = updateQuestions;
@@ -967,14 +1018,21 @@ function holdMockContestUI(){
     const isPurchased = $('mock-purchase').value === "1";
     let difficultyConfig, numProblems, questionTagsArray = [];
     
-    if(isPurchased){
+    if($('mock-purchase').value === 'practice'){
+      const ability = active.reduce((sum, student) => sum + student.getAbilityAvg(), 0) / Math.max(1, active.length);
+      numProblems = 4;
+      difficultyConfig = { type: 'practice', difficulty: Math.round(ability * 3.1), name: 'OI 模拟', numProblems };
+      questionTagsArray = Array(numProblems).fill(null);
+    } else if(isPurchased){
       const diffIdx = parseInt($('mock-difficulty').value);
       const comp = COMPETITION_SCHEDULE[diffIdx];
       difficultyConfig = {
         type: 'official',
         difficulty: comp.difficulty,
         name: comp.name,
-        numProblems: comp.numProblems
+        numProblems: comp.numProblems,
+        days: comp.days,
+        subtasksPerProblem: comp.subtasksPerProblem
       };
       numProblems = comp.numProblems;
       
@@ -986,7 +1044,7 @@ function holdMockContestUI(){
           let idx = q * groupSize + k;
           if(kpOptions[idx] && kpOptions[idx].checked) tags.push(kpOptions[idx].value);
         }
-        questionTagsArray.push(tags);
+        questionTagsArray.push(tags.length ? tags : null);
       }
     } else {
       const typeIdx = parseInt($('mock-contest-type').value);
@@ -1013,6 +1071,8 @@ function holdMockContestUI(){
       }
     }
     
+    const student = active[$('mock-coached-student').value];
+    if(student) difficultyConfig.coaching = {student, strategy: $('mock-strategy').value};
     closeModal();
     
     if(isPurchased){
@@ -1022,7 +1082,7 @@ function holdMockContestUI(){
       game.recordExpense(adj, '购买付费比赛题目');
       log(`购买付费比赛题目（${difficultyConfig.name}）， ¥${adj}`);
     } else {
-      log(`参加网赛（${difficultyConfig.name}，免费）`);
+      log(`参加${difficultyConfig.name}（免费）`);
     }
     
     if(typeof window.holdMockContestModalNew === 'function'){
@@ -1031,8 +1091,6 @@ function holdMockContestUI(){
       alert('比赛系统未加载，请刷新页面');
       return;
     }
-    safeWeeklyUpdate(1);
-    renderAll();
   };
 }
 
@@ -1317,7 +1375,7 @@ function renderEndSummary(){
               ${!isActive ? '<span class="warn">[退队]</span>' : ''}
             </div>
             <div class="student-status">
-              <span class="label-pill ${pressureClass}">压力: ${pressureLevel}</span>
+              <span class="label-pill ${pressureClass}">压力 ${Number(s.pressure || 0).toFixed(1)}/100 · ${pressureLevel}</span>
             </div>
           </div>
           
@@ -1453,7 +1511,9 @@ function renderEndSummary(){
       timelineHtml += `<div style="margin-top:12px"><h4>📅 时间轴进度</h4></div>`;
       timelineHtml += `<div style="margin-top:8px;padding:12px;background:#f9f9f9;border-radius:8px">`;
       
-      const competitions = (typeof window !== 'undefined' && Array.isArray(window.competitions) && window.competitions.length > 0)
+      const competitions = typeof buildSeasonSchedule === 'function'
+        ? buildSeasonSchedule(o.seasonMode, o.nationalTeamCompetitions, o.noipChallenge)
+        : (typeof window !== 'undefined' && Array.isArray(window.competitions) && window.competitions.length > 0)
         ? window.competitions.slice().sort((a, b) => a.week - b.week)
         : [
           { name: 'CSP-S1', week: 6 },
@@ -1469,7 +1529,7 @@ function renderEndSummary(){
         ];
 
       const lastCompWeek = competitions.length ? Math.max(...competitions.map(c => Number(c.week) || 0)) : 0;
-      const maxWeeks = Math.max(week, lastCompWeek, typeof SEASON_WEEKS !== 'undefined' ? SEASON_WEEKS : 40);
+      const maxWeeks = Math.max(week, lastCompWeek, o.noipChallenge ? NOIP_CHALLENGE.week : getSeasonMode(o.seasonMode).yearWeeks * 2);
       
       const progressPercent = Math.min(100, (week / maxWeeks) * 100);
       
@@ -1502,6 +1562,8 @@ function renderEndSummary(){
     const performanceScoreData = calculatePerformanceScore(o);
     
     el.innerHTML = `
+      ${o.noipChallenge ? `<h3>NOIP 三周冲刺 · ${o.noipChallenge.success ? '达成' : '未达成'}</h3>
+        <p>晋级 ${o.noipChallenge.passed || 0} 人 · 留队 ${active}/${initial} 人 · <a href="${getNoipChallengeUrl(o.noipChallenge.seed)}">重玩同一开局</a></p>` : ''}
       ${o.isDailyChallenge ? `<div style="background:linear-gradient(135deg, #667eea 0%, #764ba2 100%);color:white;padding:12px 16px;border-radius:8px;margin-bottom:16px;text-align:center;box-shadow:0 4px 6px rgba(0,0,0,0.1)">
         <div style="font-size:16px;font-weight:bold;margin-bottom:4px">📅 今日挑战</div>
         <div style="font-size:13px;opacity:0.9">${o.dailyChallengeDate || '日期未知'} · 种子: ${o.dailyChallengeSeed || 'N/A'}</div>

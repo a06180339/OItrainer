@@ -174,147 +174,60 @@ function handleEventChoice(event) {
   safeRenderAll();
 }
 
-// 压力预计算函数：用于在训练前预测压力变化
-function calculateTrainingPressure(task, intensity) {
-  try {
-    let weather_factor = game.getWeatherFactor();
-    let comfort = game.getComfort();
-    let comfort_factor = 1.0 + Math.max(0.0, (50 - comfort) / 100.0);
-    
-    let hasQuitRisk = false;
-    let hasHighPressure = false;
-    
-    for(let s of game.students) {
-      if(!s || s.active === false) continue;
-      
-      let personalComfort = comfort;
-      
-      if(s.talents && s.talents.has('天气敏感')){
-        const baseComfort = game.base_comfort;
-        const weatherEffect = comfort - baseComfort;
-        personalComfort = baseComfort + weatherEffect * 2;
-        personalComfort = Math.max(0, Math.min(100, personalComfort));
-      }
-      
-      /* 美食家天赋：享受设施舒适度1.5倍加成 */
-      if(s.talents && s.talents.has('美食家')){
-        const facilityComfort = game.facilities.getComfortBonus();
-        personalComfort += facilityComfort * 0.5;
-        personalComfort = Math.max(0, Math.min(100, personalComfort));
-      }
-      
-      const studentAbility = (s.thinking + s.coding) / 2.0;
-      let base_pressure = (intensity===1) ? 15 : (intensity===2) ? 25 : 40;
-      
-      const difficultyPressure = Math.max(0, (task.difficulty - studentAbility) * 0.2);
-      base_pressure += difficultyPressure;
-      
-      if(intensity===3) base_pressure *= TRAINING_PRESSURE_MULTIPLIER_HEAVY;
-      else if(intensity===2) base_pressure *= TRAINING_PRESSURE_MULTIPLIER_MEDIUM;
-      
-      let pressure_increase = base_pressure * weather_factor * comfort_factor;
-      if(s.sick_weeks > 0) pressure_increase += 10;
-      
-      pressure_increase *= (typeof PRESSURE_INCREASE_MULTIPLIER !== 'undefined' ? PRESSURE_INCREASE_MULTIPLIER : 1.0);
-      
-      // 考虑天赋的压力修正
-      let finalPressureIncrease = pressure_increase;
-      try{
-        if(typeof s.triggerTalents === 'function'){
-          const talentResults = s.triggerTalents('pressure_change', { 
-            source: 'task_training', 
-            amount: pressure_increase, 
-            task: task, 
-            intensity: intensity,
-            preview: true  // 标记为预览模式
-          }) || [];
-          
-          for(const r of talentResults){
-            if(!r || !r.result) continue;
-            const out = r.result;
-            if(typeof out === 'object'){
-              const act = out.action;
-              if(act === 'moyu_cancel_pressure'){
-                finalPressureIncrease = 0;
-              } else if(act === 'halve_pressure'){
-                finalPressureIncrease = finalPressureIncrease * 0.5;
-              } else if(act === 'double_pressure'){
-                finalPressureIncrease = finalPressureIncrease * 2.0;
-              }
-            }
-          }
-        }
-      }catch(e){ /* ignore */ }
-      
-      const predictedPressure = s.pressure + finalPressureIncrease;
-      
-      // 检查退队风险：
-      // 1. 如果预测压力>=90，且学生已有退队倾向（quit_tendency_weeks >= 1），下周将退队
-      // 2. 如果预测压力>=90，即使没有退队倾向，也是高风险（会获得退队倾向）
-      const currentQuitWeeks = s.quit_tendency_weeks || 0;
-      
-      if(predictedPressure >= 90) {
-        // 压力将达到90+，这是退队风险
-        if(currentQuitWeeks >= 1) {
-          // 已有退队倾向，下周将退队
-          hasQuitRisk = true;
-        } else {
-          // 会新获得退队倾向，也标记为退队风险
-          hasQuitRisk = true;
-        }
-      } else if(predictedPressure >= 70) {
-        // 高压力但未达退队阈值
-        hasHighPressure = true;
-      }
+function getStudentComfort(student){
+  const comfort = game.getComfort();
+  const talents = student.talents;
+  let personal = talents?.has('天气敏感') ? game.base_comfort + (comfort - game.base_comfort) * 2 : comfort;
+  if(talents?.has('美食家')) personal += game.facilities.getComfortBonus() * 0.5;
+  return clamp(personal + (student.comfort_modifier || 0), 0, 100);
+}
+
+function getTrainingPressureChange(student, task, intensity, preview = false){
+  const ability = (student.thinking + student.coding) / 2;
+  const difficultyPressure = Math.max(0, (task.difficulty - ability) * 0.12);
+  const multiplier = [0, TRAINING_PRESSURE_MULTIPLIER_LIGHT, TRAINING_PRESSURE_MULTIPLIER_MEDIUM, TRAINING_PRESSURE_MULTIPLIER_HEAVY][intensity];
+  const comfortFactor = 1 + Math.max(0, (50 - getStudentComfort(student)) / 100);
+  const illness = student.sick_weeks > 0 ? 10 : 0;
+  let amount = ((TRAINING_PRESSURE_BY_INTENSITY[intensity] + difficultyPressure) * multiplier
+    * comfortFactor * game.getWeatherFactor() + illness) * PRESSURE_INCREASE_MULTIPLIER;
+
+  try{
+    const effects = student.triggerTalents('pressure_change', {source: 'task_training', amount, task, intensity, preview}) || [];
+    for(const {result} of effects){
+      if(result?.action === 'moyu_cancel_pressure') amount = 0;
+      if(result?.action === 'halve_pressure') amount *= 0.5;
+      if(result?.action === 'double_pressure') amount *= 2;
     }
-    
-    return {
-      hasQuitRisk: hasQuitRisk,
-      hasHighPressure: hasHighPressure
-    };
-  } catch(e) {
-    console.error('calculateTrainingPressure error', e);
-    return { hasQuitRisk: false, hasHighPressure: false };
+  }catch(error){
+    console.error('训练压力天赋触发失败', error);
   }
+  return amount + (student.pressure_modifier || 0);
+}
+
+function calculateTrainingPressure(task, intensity){
+  const students = game.students.filter(s => s && s.active !== false).map(student => ({
+    name: student.name,
+    current: student.pressure,
+    predicted: clamp(student.pressure + getTrainingPressureChange(student, task, intensity, true), 0, 100),
+    effectiveness: calculateBoostMultiplier((student.thinking + student.coding) / 2, task.difficulty)
+  }));
+  return {
+    students,
+    hasQuitRisk: students.some(student => student.predicted >= 90),
+    hasHighPressure: students.some(student => student.predicted >= 70)
+  };
 }
 
 function trainStudentsWithTask(task, intensity) {
   log(`开始做题训练：${task.name}（难度${task.difficulty}，强度${intensity===1?'轻':intensity===2?'中':'重'}）`);
   const __before = typeof __createSnapshot === 'function' ? __createSnapshot() : null;
   
-  let weather_factor = game.getWeatherFactor();
-  let comfort = game.getComfort();
-  let comfort_factor = 1.0 + Math.max(0.0, (50 - comfort) / 100.0);
-  
   const trainingResults = [];
-  
-  for(let s of game.students) {
-  if(!s || s.active === false) continue;
-    
-    let personalComfort = comfort;
-    
-    if(s.talents && s.talents.has('天气敏感')){
-      const baseComfort = game.base_comfort;
-      const weatherEffect = comfort - baseComfort;
-      personalComfort = baseComfort + weatherEffect * 2;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
-    /* 美食家天赋：享受设施舒适度1.5倍加成 */
-    if(s.talents && s.talents.has('美食家')){
-      const facilityComfort = game.facilities.getComfortBonus();
-      personalComfort += facilityComfort * 0.5;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
-    // 应用事件产生的临时修正值
-    if(typeof s.comfort_modifier === 'number'){
-      personalComfort += s.comfort_modifier;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
-    s.comfort = personalComfort;
-    
+  for(const s of game.students){
+    if(!s || s.active === false) continue;
+    s.comfort = getStudentComfort(s);
+    const pressureChange = getTrainingPressureChange(s, task, intensity);
+
     let sick_penalty = (s.sick_weeks > 0) ? 0.7 : 1.0;
     
     const studentAbility = (s.thinking + s.coding) / 2.0;
@@ -331,7 +244,7 @@ function trainStudentsWithTask(task, intensity) {
     // 应用知识点增加：基础效率加成 + 资料库加成 + 强度系数 + 生病惩罚
     for(const boost of results.boosts) {
       // 计算总的知识点增加（包含所有加成因素）
-      const totalBoost = Math.floor(boost.actualAmount * libraryMultiplier * intensityFactor * sick_penalty);
+      const totalBoost = Math.round(boost.actualAmount * libraryMultiplier * intensityFactor * sick_penalty * game.seasonGrowth);
       s.addKnowledge(boost.type, totalBoost);
       // 更新 actualAmount 为实际增加量，以便日志正确显示
       boost.actualAmount = totalBoost;
@@ -340,64 +253,16 @@ function trainStudentsWithTask(task, intensity) {
     /* 计算机：训练效果（思维/代码）乘区 */
     const computerMultiplier = game.facilities.getComputerMultiplier();
     
-    const abilityGainBase = boostMultiplier * intensityFactor * (1 - Math.min(0.6, s.pressure/200.0));
+    const abilityGainBase = game.seasonGrowth * boostMultiplier * intensityFactor * (1 - Math.min(0.6, s.pressure/200.0));
     const thinkingGain = uniform(0.6, 1.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
     const codingGain = uniform(1, 2.5) * abilityGainBase * computerMultiplier * (typeof TRAINING_EFFECT_MULTIPLIER !== 'undefined' ? TRAINING_EFFECT_MULTIPLIER : 1.0);
     
-    s.thinking += thinkingGain;
-    s.coding += codingGain;
-    s.thinking = (s.thinking || 0);
-    s.coding = (s.coding || 0);
+    s.addThinking(thinkingGain);
+    s.addCoding(codingGain);
     
-    let base_pressure = (intensity===1) ? 15 : (intensity===2) ? 25 : 40;
-    
-    const difficultyPressure = Math.max(0, (task.difficulty - studentAbility) * 0.2);
-    base_pressure += difficultyPressure;
-    
-    if(intensity===3) base_pressure *= TRAINING_PRESSURE_MULTIPLIER_HEAVY;
-    else if(intensity===2) base_pressure *= TRAINING_PRESSURE_MULTIPLIER_MEDIUM;
-    
-    let pressure_increase = base_pressure * weather_factor * comfort_factor;
-    if(s.sick_weeks > 0) pressure_increase += 10;
-    
-    pressure_increase *= (typeof PRESSURE_INCREASE_MULTIPLIER !== 'undefined' ? PRESSURE_INCREASE_MULTIPLIER : 1.0);
-    
-    let finalPressureIncrease = pressure_increase;
-    try{
-      if(typeof s.triggerTalents === 'function'){
-        const talentResults = s.triggerTalents('pressure_change', { 
-          source: 'task_training', 
-          amount: pressure_increase, 
-          task: task, 
-          intensity: intensity 
-        }) || [];
-        
-        for(const r of talentResults){
-          if(!r || !r.result) continue;
-          const out = r.result;
-          if(typeof out === 'object'){
-            const act = out.action;
-            if(act === 'moyu_cancel_pressure'){
-              finalPressureIncrease = 0;
-            } else if(act === 'halve_pressure'){
-              finalPressureIncrease = finalPressureIncrease * 0.5;
-            } else if(act === 'double_pressure'){
-              finalPressureIncrease = finalPressureIncrease * 2.0;
-            }
-          }
-        }
-      }
-    }catch(e){ console.error('triggerTalents pressure_change', e); }
-    
-    // 应用事件产生的临时压力修正值
-    let totalPressureChange = finalPressureIncrease;
-    if(typeof s.pressure_modifier === 'number'){
-      totalPressureChange += s.pressure_modifier;
-      s.pressure_modifier = 0; // 训练后清除压力修正（已应用）
-    }
-    
-    s.pressure += totalPressureChange;
-    
+    s.pressure = clamp(s.pressure + pressureChange, 0, 100);
+    s.pressure_modifier = 0;
+
     trainingResults.push({
       name: s.name,
       multiplier: boostMultiplier,
@@ -424,7 +289,6 @@ function trainStudentsWithTask(task, intensity) {
   if(__before && __after) __summarizeSnapshot(__before, __after, `做题训练：${task.name}`);
 
   try{ game.lastTrainingFinishedWeek = game.week; }catch(e){}
-  try{ checkRandomEvents(); }catch(e){ console.error('post-training checkRandomEvents failed', e); }
 }
 
 function simulateHiddenMockScore(s, diffIdx){
@@ -567,14 +431,14 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
     }
 
     const outfitEffectMult = (typeof OUTFIT_EFFECT_MULTIPLIER !== 'undefined' ? OUTFIT_EFFECT_MULTIPLIER : 1.0);
-    const knowledge_gain = Math.floor(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult);
+    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * (game.seasonMode === 'calendar' ? 0.72 : 1));
     s.knowledge_ds += knowledge_gain; 
     s.knowledge_graph += knowledge_gain; 
     s.knowledge_string += knowledge_gain; 
     s.knowledge_math += knowledge_gain; 
     s.knowledge_dp += knowledge_gain;
     
-    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult;
+    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * (game.seasonMode === 'calendar' ? 0.72 : 1);
     s.thinking = (s.thinking || 0) + ability_gain;
     s.coding = (s.coding || 0) + ability_gain;
     s.mental = Math.min(100, s.mental + ability_gain * 0.5);
@@ -684,8 +548,6 @@ function weeklyUpdate(weeks=1){
     }
   }catch(e){ console.error('weeklyUpdate trigger week_start talents failed', e); }
   
-  let comfort = game.getComfort();
-  
   for(let s of game.students){
     if(!s || s.active === false) continue;
     if(s.sick_weeks > 0){
@@ -706,27 +568,7 @@ function weeklyUpdate(weeks=1){
   for(let s of game.students){
   if(!s || s.active === false) continue;
     
-    let personalComfort = comfort;
-    
-    if(s.talents && s.talents.has('天气敏感')){
-      const baseComfort = game.base_comfort;
-      const weatherEffect = comfort - baseComfort;
-      personalComfort = baseComfort + weatherEffect * 2;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
-    if(s.talents && s.talents.has('美食家')){
-      const facilityComfort = game.facilities.getComfortBonus();
-      personalComfort += facilityComfort * 0.5;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
-    // 应用事件产生的临时修正值
-    if(typeof s.comfort_modifier === 'number'){
-      personalComfort += s.comfort_modifier;
-      personalComfort = Math.max(0, Math.min(100, personalComfort));
-    }
-    
+    const personalComfort = getStudentComfort(s);
     let pressure_recovery = RECOVERY_RATE * (personalComfort/100.0) * weeks;
     
     if(s.talents && s.talents.has('乐天派')){
@@ -743,9 +585,8 @@ function weeklyUpdate(weeks=1){
     s.pressure = Math.min(100, s.pressure);
   }
   for(let i=0;i<weeks;i++){
-    const weeklyRaw = game.getWeeklyCost();
-    const weeklyAdj = Math.round(weeklyRaw * (game.getExpenseMultiplier ? game.getExpenseMultiplier() : 1));
-    game.recordExpense(weeklyAdj, '周维护费用');
+    const { income, expense } = game.settleWeek();
+    log(`[第 ${game.week} 周财务] 学校拨款 +¥${income.toLocaleString()}，周开支 −¥${expense.toLocaleString()}`);
     game.week++;
     game.updateWeather();
     
@@ -758,7 +599,7 @@ function weeklyUpdate(weeks=1){
   
   // 检查高二晋级链断裂自动退队（在周数推进后执行）
   try{
-    const currentHalf = (game.week > WEEKS_PER_HALF) ? 1 : 0;
+    const currentHalf = (game.week > game.yearWeeks) ? 1 : 0;
     // 只在第二年（高二）执行
     if(currentHalf === 1){
       // 如果正在国家集训队流程中，不触发晋级链断裂检查
@@ -829,6 +670,7 @@ function weeklyUpdate(weeks=1){
   }catch(e){ console.error('weeklyUpdate trigger talents failed', e); }
 
   checkRandomEvents();
+  saveGame(true);
   if (checkAndTriggerEnding()) {
     return;
   }
@@ -862,23 +704,19 @@ function safeWeeklyUpdate(weeks = 1) {
     return;
   }
   
-  const sorted = Array.isArray(competitions) ? competitions.slice().sort((a, b) => a.week - b.week) : [];
-  let nextComp = sorted.find(c => c.week > currWeek());
-  let weeksToComp = nextComp ? (nextComp.week - currWeek()) : Infinity;
-  if (weeksToComp <= weeks) {
-    weeklyUpdate(weeksToComp);
-    let rem = weeks - weeksToComp;
-    if (rem > 0) weeklyUpdate(rem);
-  } else {
-    weeklyUpdate(weeks);
-  }
+  const current = currWeek();
+  const next = competitions.find(c => c.week >= current && !game.completedCompetitions.has(
+    `${c.week > game.yearWeeks ? 1 : 0}_${c.name}_${c.week}`
+  ));
+  const advance = Math.min(weeks, next ? next.week - current : weeks);
+  if(advance > 0) weeklyUpdate(advance);
 }
 
 function checkCompetitions(){
   const sorted = Array.isArray(competitions) ? competitions.slice().sort((a,b)=>a.week - b.week) : [];
   for(let comp of sorted){
   if(comp.week !== currWeek()) continue;
-  const halfIndex = (currWeek() > WEEKS_PER_HALF) ? 1 : 0;
+  const halfIndex = (currWeek() > game.yearWeeks) ? 1 : 0;
     const key = `${halfIndex}_${comp.name}_${comp.week}`;
     if(game.completedCompetitions && game.completedCompetitions.has(key)){
       continue;
@@ -906,7 +744,7 @@ function checkAndTriggerEnding() {
     return true;
   }
   
-  if (game.week > SEASON_WEEKS) {
+  if (game.week > game.seasonWeeks) {
     if(game.inNationalTeam === true || game.nationalTeamChoicePending === true) {
       console.log('[结算检测] 当前在国家集训队流程中或等待选择，暂不触发赛季结束');
       return false;
@@ -1067,6 +905,9 @@ function rest1Week(){
 
 function saveGame(silent = false){ 
   try{
+    if(_globalRng && !_globalRng.useNative){
+      game.randomState = { seed: _globalRng.seed, state0: _globalRng.state0, state1: _globalRng.state1 };
+    }
     const saveData = JSON.parse(JSON.stringify(game, (key, value) => {
       if(value instanceof Set){
         return Array.from(value);
@@ -1091,58 +932,69 @@ function saveGame(silent = false){
     console.error("Save game failed:", e);
   }
 }
-function loadGame(){ try{ 
-    let raw = null;
-    try{ raw = sessionStorage.getItem('oi_coach_save'); }catch(e){ raw = null; }
-    try{ if(!raw) raw = localStorage.getItem('oi_coach_save'); }catch(e){}
-    if(!raw){ alert("无存档"); return; }
-    let o = JSON.parse(raw);
-    game = Object.assign(new GameState(), o);
+function restoreGame(o){
+  game = Object.assign(new GameState(), o);
   window.game = game;
   game.facilities = Object.assign(new Facilities(), o.facilities);
-  /* 存档迁移：旧版设施(dorm/canteen)转换为新版(fan/network) */
-  if(typeof o.facilities.dorm !== 'undefined' && typeof o.facilities.fan === 'undefined'){
-    game.facilities.fan = Math.min(o.facilities.dorm || 0, FACILITY_DEFS.fan.maxLevel);
+  if(o.facilities?.dorm !== undefined && o.facilities.fan === undefined){
+    game.facilities.fan = Math.min(o.facilities.dorm, FACILITY_DEFS.fan.maxLevel);
   }
-  if(typeof o.facilities.canteen !== 'undefined' && typeof o.facilities.network === 'undefined'){
-    game.facilities.network = 0; // canteen无对应新设施
-  }
-  game.facilities.computer_room = 1; // 机房始终为1
-  game.students = (o.students || []).map(s => {
-    const student = Object.assign(new Student(), s);
-    if(s.talents && Array.isArray(s.talents)){
-      student.talents = new Set(s.talents);
-    } else if(s.talents && typeof s.talents === 'object'){
-      student.talents = new Set(Object.keys(s.talents).filter(k => s.talents[k]));
-    }
+  game.facilities.computer_room = 1;
+  game.students = (o.students || []).map(saved => {
+    const student = Object.assign(new Student(), saved);
+    const talents = Array.isArray(saved.talents) ? saved.talents
+      : Object.keys(saved.talents || {}).filter(key => saved.talents[key]);
+    student.talents = new Set(talents);
     return student;
   });
-  
-  // 恢复本周题目：如果存档中没有或已失效，重新选择（基础7道+资料库额外题目）
-  if (!game.weeklyTasks || !Array.isArray(game.weeklyTasks) || game.weeklyTasks.length === 0) {
-    if (typeof selectRandomTasks === 'function') {
-      const extraTasks = game.facilities.getLibraryExtraTasks();
-      game.weeklyTasks = selectRandomTasks(7 + extraTasks);
+  const toSet = value => new Set(Array.isArray(value) ? value : Object.keys(value || {}).filter(key => value[key]));
+  game.completedCompetitions = toSet(o.completedCompetitions);
+  game.fundingIssued = toSet(o.fundingIssued);
+  for(const year of [0, 1]){
+    game.qualification[year] ||= {};
+    for(const name of COMPETITION_ORDER){
+      game.qualification[year][name] = toSet(game.qualification[year][name]);
     }
   }
-  
-  renderAll(); alert("已载入存档"); }catch(e){ alert("载入失败："+e); } }
 
-function silentLoad(){ try{ 
-  let raw = null;
-  try{ raw = sessionStorage.getItem('oi_coach_save'); }catch(e){ raw = null; }
-  try{ if(!raw) raw = localStorage.getItem('oi_coach_save'); }catch(e){}
-  if(!raw) return false; let o = JSON.parse(raw); game = Object.assign(new GameState(), o); window.game = game; game.facilities = Object.assign(new Facilities(), o.facilities); if(typeof o.facilities.dorm !== 'undefined' && typeof o.facilities.fan === 'undefined'){ game.facilities.fan = Math.min(o.facilities.dorm || 0, FACILITY_DEFS.fan.maxLevel); } if(typeof o.facilities.canteen !== 'undefined' && typeof o.facilities.network === 'undefined'){ game.facilities.network = 0; } game.facilities.computer_room = 1; game.students = (o.students || []).map(s => { const student = Object.assign(new Student(), s); if(s.talents && Array.isArray(s.talents)){ student.talents = new Set(s.talents); } else if(s.talents && typeof s.talents === 'object'){ student.talents = new Set(Object.keys(s.talents).filter(k => s.talents[k])); } return student; }); 
-  
-  // 恢复本周题目：如果存档中没有或已失效，重新选择（基础7道+资料库额外题目）
-  if (!game.weeklyTasks || !Array.isArray(game.weeklyTasks) || game.weeklyTasks.length === 0) {
-    if (typeof selectRandomTasks === 'function') {
-      const extraTasks2 = game.facilities.getLibraryExtraTasks();
-      game.weeklyTasks = selectRandomTasks(7 + extraTasks2);
+  if(game.inNationalTeam && !o.nationalTeamCompetitions?.length){
+    const noiWeek = buildSeasonSchedule(game.seasonMode).find(c => c.name === 'NOI' && c.week > game.yearWeeks).week;
+    game.nationalTeamCompetitions = buildNationalTeamSchedule(noiWeek);
+    if(game.nationalTeamResults?.ioiQualified?.length){
+      game.nationalTeamCompetitions.push(buildIOICompetition(noiWeek + 5));
     }
   }
-  
-  return true; }catch(e){ return false; } }
+  syncSeasonSchedule(game);
+  if(o.randomState){
+    setRandomSeed(o.randomState.seed);
+    _globalRng.state0 = o.randomState.state0;
+    _globalRng.state1 = o.randomState.state1;
+  }
+
+  if(!game.weeklyTasks?.length){
+    game.weeklyTasks = selectRandomTasks(7 + game.facilities.getLibraryExtraTasks());
+  }
+}
+
+function silentLoad(){
+  try{
+    let raw = null;
+    try{ raw = sessionStorage.getItem('oi_coach_save'); }catch(e){}
+    if(!raw) raw = localStorage.getItem('oi_coach_save');
+    if(!raw) return false;
+    restoreGame(JSON.parse(raw));
+    return true;
+  }catch(e){
+    console.error('载入存档失败', e);
+    return false;
+  }
+}
+
+function loadGame(){
+  if(!silentLoad()){ alert('无可用存档'); return; }
+  renderAll();
+  alert('已载入存档');
+}
 
 function startFromStartPage(){
   let diff = parseInt(document.getElementById('start-diff').value);
@@ -1161,12 +1013,15 @@ function startFromStartPage(){
     console.error('无法设置 sessionStorage:', e);
   }
   
-  const url = `game.html?new=1&d=${encodeURIComponent(diff)}&p=${encodeURIComponent(prov)}&c=${encodeURIComponent(count)}`;
+  const mode = document.getElementById('start-mode').value;
+  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}`;
   window.location.href = url;
 }
 
-function initGame(difficulty, province_choice, student_count){
+function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true){
   game = new GameState();
+  game.seasonMode = seasonMode === 'calendar' ? 'calendar' : 'classic';
+  syncSeasonSchedule(game);
   window.game = game;
   game.difficulty = clampInt(difficulty,1,3);
   let prov = PROVINCES[province_choice] || PROVINCES[1];
@@ -1196,7 +1051,7 @@ function initGame(difficulty, province_choice, student_count){
   
   let recruitedStudents = [];
   try {
-    const recruitedData = sessionStorage.getItem('oi_recruited_students');
+    const recruitedData = allowRecruits && sessionStorage.getItem('oi_recruited_students');
     if(recruitedData){
       recruitedStudents = JSON.parse(recruitedData);
       sessionStorage.removeItem('oi_recruited_students');
@@ -1254,7 +1109,7 @@ function initGame(difficulty, province_choice, student_count){
       name = '学生';
     }
     let mean = (min_val + max_val) / 2;
-    let stddev = (max_val - min_val);
+    const stddev = (max_val - min_val) / 2.5;
     let thinking = clamp(normal(mean, stddev), 0, 100);
     let coding = clamp(normal(mean, stddev), 0, 100);
     let mental = clamp(normal(mean, stddev), 0, 100);
@@ -1285,6 +1140,22 @@ function initGame(difficulty, province_choice, student_count){
   }catch(e){ console.error('initGame trigger game_start talents failed', e); }
   
   log("初始化完成，开始游戏！");
+}
+
+function initNoipChallenge(seed){
+  setRandomSeed(seed);
+  initGame(2, 11, NOIP_CHALLENGE.students, 'classic', false);
+  game.noipChallenge = { seed };
+  game.budget = NOIP_CHALLENGE.startingBudget;
+  game.students.forEach((student, index) => {
+    student.thinking += 12;
+    student.coding += 18;
+    student.pressure = index < 2 ? 72 - index * 6 : 25;
+    for(const {name} of KP_OPTIONS) student.addKnowledge(name, 6);
+    game.qualification[0]['CSP-S2'].add(student.name);
+  });
+  syncSeasonSchedule(game);
+  game.weeklyTasks = selectRandomTasks(7 + game.facilities.getLibraryExtraTasks());
 }
 
 window.onload = ()=>{
@@ -1320,17 +1191,20 @@ window.onload = ()=>{
       const prov = clampInt(parseInt(qs.get('p')||1),1,Object.keys(PROVINCES).length);
       const count = clampInt(parseInt(qs.get('c')||5),3,10);
       
+      const isNoipChallenge = qs.get('challenge') === 'noip';
       const isDaily = qs.get('daily') === '1';
       const seed = qs.get('seed') ? parseInt(qs.get('seed')) : null;
       
-      if(isDaily && seed !== null){
+      if(isNoipChallenge){
+        initNoipChallenge(Number.isInteger(seed) && seed >= 0 ? seed : getDailyChallengeParams().seed);
+      } else if(isDaily && seed !== null){
         if(typeof setRandomSeed === 'function'){
           setRandomSeed(seed);
           console.log(`[今日挑战] 种子已设置: ${seed}`);
         } else {
           console.warn('[今日挑战] setRandomSeed 函数未定义，种子设置失败');
         }
-        initGame(diff, prov, count);
+        initGame(diff, prov, count, 'classic', false);
         game.isDailyChallenge = true;
         game.dailyChallengeSeed = seed;
         try{
@@ -1342,10 +1216,11 @@ window.onload = ()=>{
         if(typeof setRandomSeed === 'function'){
           setRandomSeed(null);
         }
-        initGame(diff, prov, count);
+        initGame(diff, prov, count, qs.get('mode'));
       }
       
-      try{ localStorage.setItem('oi_coach_save', JSON.stringify(game)); }catch(e){}
+      saveGame(true);
+      history.replaceState(null, '', 'game.html');
     } else {
       const ok = silentLoad();
       if(!ok){ window.location.href = 'start.html'; return; }
@@ -1371,8 +1246,24 @@ window.onload = ()=>{
     window.calculateTrainingPressure = calculateTrainingPressure;
     
     renderAll();
-    
-    if (qs && qs.get('new') === '1' && window.tutorialManager) {
+
+    if(game.noipChallenge && typeof game.noipChallenge.success === 'boolean'){
+      triggerGameEnding(game.noipChallenge.success ? 'NOIP 冲刺达成' : 'NOIP 冲刺未达成');
+      return;
+    }
+    const lastContest = game.careerCompetitions.at(-1);
+    if(!game.inNationalTeam && !game.seasonEndTriggered && lastContest?.name === 'NOI'
+      && lastContest.week === game.week && game.week > game.yearWeeks){
+      const gold = lastContest.entries.filter(entry => entry.medal === 'gold');
+      if(gold.length){
+        const {maxScore} = competitions.find(c => c.name === 'NOI' && c.week === game.week);
+        game.nationalTeamChoicePending = true;
+        window.showNationalTeamChoice(gold.map(entry => ({name: entry.name, total: entry.score})),
+          maxScore, lastContest.passLine ?? maxScore * NOI_GOLD_THRESHOLD);
+      }
+    }
+
+    if (qs && qs.get('new') === '1' && !game.noipChallenge && window.tutorialManager) {
       setTimeout(() => {
         window.tutorialManager.start();
       }, 500);
