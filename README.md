@@ -34,7 +34,7 @@
 
 ## 🎮 游玩方式
 
-直接访问 👉 [oi.seveoi.icu](https://oi.seveoi.icu) 即可开始游戏。
+直接访问 [OI 教练模拟器](https://a06180339.github.io/OItrainer/) 即可开始游戏。
 
 ---
 
