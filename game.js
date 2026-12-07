@@ -495,6 +495,10 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
 
 const KP_OPTIONS = [{id:1,name:"数据结构"},{id:2,name:"图论"},{id:3,name:"字符串"},{id:4,name:"数学"},{id:5,name:"动态规划"}];
 
+function getSelfStudyGain(){
+  return game.seasonMode === 'classic' ? 1.25 : 0.70;
+}
+
 function runSelfStudy(){
   if(hasPendingRequiredEvents()) return;
   const active = game.students.filter(s => s.active !== false);
@@ -505,7 +509,7 @@ function runSelfStudy(){
       distracted.push(student.name);
       continue;
     }
-    const gain = (game.seasonMode === 'classic' ? 1 : 0.55) * (student.sick_weeks > 0 ? 0.6 : 1);
+    const gain = getSelfStudyGain() * (student.sick_weeks > 0 ? 0.6 : 1);
     for(const {name} of KP_OPTIONS) student.addKnowledge(name, gain);
   }
   const description = !active.length ? '本周没有在队学生。' : distracted.length
@@ -1037,6 +1041,7 @@ function restoreGame(o){
     student.talents = new Set(talents);
     return student;
   });
+  if(!game.awaitingAnnualIntake) retireSeniorStudents();
   const toSet = value => new Set(Array.isArray(value) ? value : Object.keys(value || {}).filter(key => value[key]));
   game.completedCompetitions = toSet(o.completedCompetitions);
   game.fundingIssued = toSet(o.fundingIssued);
@@ -1116,12 +1121,20 @@ function createSchoolStudent(){
   return student;
 }
 
+function retireSeniorStudents(){
+  const retiring = game.getRetiringStudents();
+  for(const student of retiring){
+    student.active = false;
+    student.retiredWeek = game.week;
+  }
+  return retiring;
+}
+
 function confirmAnnualIntake(count){
   if(!game.awaitingAnnualIntake || !Number.isInteger(count) || count < 1 || count > 8) return;
   game.annualIntake = count;
   const year = game.schoolYear();
-  const graduated = game.students.filter(s => s.active !== false && year - (s.entryYear ?? 0) >= 3);
-  for(const student of graduated) student.active = false;
+  const retiring = retireSeniorStudents();
   game.qualification[year] = Object.fromEntries(COMPETITION_ORDER.map(name => [name, new Set()]));
   const rookies = [];
   for(let i = 0; i < game.annualIntake; i++){
@@ -1132,7 +1145,7 @@ function confirmAnnualIntake(count){
   }
   game.lastIntakeYear = year;
   syncSeasonSchedule(game);
-  const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.join('、')}${graduated.length ? ` · 毕业 ${graduated.map(s => s.name).join('、')}` : ''}`;
+  const summary = `第 ${year + 1} 学年 · 新入队 ${rookies.join('、')}${retiring.length ? ` · 升高三退役 ${retiring.map(s => s.name).join('、')}` : ''}`;
   pushEvent({name: '新学年', description: summary, week: game.week});
   closeModal();
   saveGame(true);

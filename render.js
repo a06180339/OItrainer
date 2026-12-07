@@ -683,13 +683,13 @@ function renderAll(){
 function showAnnualIntakeModal(){
   if(!game.awaitingAnnualIntake) return;
   const year = game.schoolYear();
-  const graduating = game.students.filter(s => s.active !== false && year - (s.entryYear ?? 0) >= 3).length;
+  const retiring = game.getRetiringStudents().length;
   const options = Array.from({length: 8}, (_, index) => {
     const count = index + 1;
     return `<option value="${count}" ${count === game.annualIntake ? 'selected' : ''}>${count} 人</option>`;
   }).join('');
   showModal(`<h3>第 ${year + 1} 学年招生</h3>
-    ${graduating ? `<p>本学年有 ${graduating} 名队员毕业。</p>` : ''}
+    ${retiring ? `<p>本学年有 ${retiring} 名队员升高三退役。</p>` : ''}
     <label for="annual-intake">本届招收高一选手</label>
     <select id="annual-intake">${options}</select>
     <div class="modal-actions"><button class="btn" id="annual-intake-confirm">确认本届招生</button></div>`);
@@ -968,7 +968,7 @@ function trainingStoreUI(){
 
 function selfStudyUI(){
   showModal(`<h3>自习（1 周）</h3>
-    <p>有效自习会让五类知识都增加少量。每名队员独立判定，划水则本周收益为 0。</p>
+    <p>有效自习时，五类知识各增加 ${getSelfStudyGain()} 点。生病时收益降低，划水则为 0。</p>
     <button class="btn btn-ghost" onclick="closeModal()">取消</button>
     <button class="btn" id="study-confirm">开始自习 · 免费</button>`);
   $('study-confirm').onclick = () => {
@@ -1062,7 +1062,11 @@ function holdMockContestUI(){
       const diffIdx = parseInt($('mock-difficulty').value);
       const comp = COMPETITION_SCHEDULE[diffIdx];
       const numProblems = comp.numProblems;
-      
+      if(comp.writtenQuestions){
+        $('mock-questions-container').innerHTML = '<p class="small">笔试包含选择题、阅读程序和完善程序。</p>';
+        return;
+      }
+
       let questionsHtml = '<div class="small">为每题选择 1 或多个 知识点 标签：</div>';
       for(let i = 1; i <= numProblems; i++){
         questionsHtml += `<div style="margin-top:6px"><strong>第 ${i} 题</strong><br/>${kpHtml}</div>`;
