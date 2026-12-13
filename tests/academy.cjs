@@ -25,13 +25,15 @@ const { chromium } = require('playwright'),
     for (const tab of [1, 2, 3, 4]) await p.click('[data-tab="' + tab + '"]');
     await p.click('[data-buy="1"]');
     await p.click('.academy form button');
-    for (const id of ['THUPC', 'PKUWC', 'Codeforces-Div2', 'Atcoder-ABC', 'THUWC']) {
+    for (const id of ['Codeforces-Div2', 'Atcoder-ABC']) {
       await p.evaluate(() => {
         game.week = 1;
         window._shownMockResults?.clear();
         renderAll();
       });
       await p.click('#action-mock');
+      assert.doesNotMatch(await p.locator('#mock-difficulty').textContent(), /THUPC|PKUWC|THUWC/);
+      assert.doesNotMatch(await p.locator('#mock-contest-type').textContent(), /THUPC|PKUWC|THUWC/);
       await p.selectOption('#mock-purchase', '0');
       await p
         .locator('#mock-contest-type-grid .option-card')
@@ -43,11 +45,6 @@ const { chromium } = require('playwright'),
       await p.waitForSelector('.result-table');
       const txt = await p.innerText('#modal-root');
       assert.doesNotMatch(txt, /NaN|undefined/);
-      if (id === 'THUPC') {
-        assert.match(txt, /三人团体总分/);
-        assert.equal(await p.locator('.academy-result').count(), 3);
-      }
-      if (id.includes('WC')) assert.match(txt, /第 2 天/);
       await p.evaluate(() => closeModal());
     }
     await p.reload();
@@ -57,11 +54,97 @@ const { chromium } = require('playwright'),
     await p.click('.profile-link');
     assert.equal(await p.locator('.academy svg').count(), 2);
     await p.click('.academy form button');
-    assert(await p.evaluate(() => game.campus[1] && game.students[0].profile.rounds.length === 5));
+    assert(await p.evaluate(() => game.campus[1] && game.students[0].profile.rounds.length === 2));
     await p.click('#action-review');
     await p.click('[data-review="0"]');
     assert(await p.evaluate(() => !game.lastReview && game.week === 3));
 
+    const scheduleOK = await p.evaluate(() => {
+      return ['classic', 'calendar', 'endless'].every((mode) => {
+        const contests = buildSeasonSchedule(mode);
+        return (
+          new Set(contests.map((c) => c.week)).size === contests.length &&
+          ['THUPC', 'PKUWC', 'THUWC'].every(
+            (name) => contests.filter((c) => c.open && c.name === name).length === 2,
+          )
+        );
+      });
+    });
+    assert(scheduleOK);
+    for (const name of ['PKUWC', 'WC', 'THUWC', 'THUPC', 'APIO']) {
+      const cash = await p.evaluate((name) => {
+        recentEvents.length = 0;
+        const contest = competitions.find((c) => c.name === name);
+        game.week = contest.week;
+        game.careerCompetitions = ['NOIP', 'CSP-S2'].map((key) => ({
+          name: key,
+          week: competitions.find((c) => c.name === key).week,
+          entries: game.students.map((s) => ({ name: s.name, score: 400 })),
+        }));
+        renderAll();
+        return game.budget;
+      }, name);
+      await p.click('#comp-only-action');
+      const source = ['WC', 'THUPC'].includes(name) ? 'CSP-S2' : 'NOIP';
+      assert((await p.innerText('#modal-root')).includes(source + ' 推荐线'));
+      if (name === 'THUPC') {
+        await p.uncheck('.team-pick >> nth=0');
+        assert(await p.isDisabled('#enter-open-contest'));
+        await p.check('.team-pick >> nth=3');
+      }
+      await p.click('#enter-open-contest');
+      await p.click('#contest-fast-forward-btn');
+      await p.click('#contest-finish-btn');
+      await p.waitForSelector('.result-table');
+      const text = await p.innerText('#modal-root');
+      assert.match(text, /本届奖牌线/);
+      if (name === 'THUPC') assert.match(text, /三人团体总分/);
+      if (['PKUWC', 'THUWC'].includes(name)) assert.match(text, /第 2 天/);
+      const { record, budget, first, tracked } = await p.evaluate(() => {
+        const record = game.careerCompetitions.at(-1);
+        return {
+          record,
+          budget: game.budget,
+          first: game.students[0].name,
+          tracked: collectHonours(game).contests[record.name].has(1),
+        };
+      });
+      assert.equal(record.name, name);
+      assert(tracked && record.totalReward > 0);
+      assert.equal(budget, cash + record.totalReward);
+      if (name === 'THUPC') {
+        assert.equal(record.entries.length, 3);
+        assert(
+          record.entries.every(
+            (e) =>
+              e.name !== first &&
+              e.score === record.teamScore &&
+              e.individualScore <= e.score &&
+              e.medal === record.entries[0].medal,
+          ),
+        );
+      }
+      await p.evaluate(() => closeModal());
+      if (name === 'THUPC') {
+        await p.reload();
+        await p.waitForSelector('#student-list .student-box');
+        assert.equal(await p.locator('#comp-only-action').count(), 0);
+        assert.equal(await p.evaluate(() => game.budget), budget);
+        assert.deepEqual(
+          await p.evaluate(() => game.careerCompetitions.at(-1)),
+          JSON.parse(JSON.stringify(record)),
+        );
+      }
+    }
+    await p.evaluate(() => {
+      game.week = competitions.find((c) => c.name === 'THUPC' && c.week > 52).week;
+      game.lastIntakeYear = 1;
+      renderAll();
+    });
+    await p.click('#comp-only-action');
+    assert(await p.isDisabled('#enter-open-contest'));
+    await p.click('#skip-open-contest');
+    assert.equal(await p.locator('#comp-only-action').count(), 0);
     const checks = await p.evaluate(() => {
       checkRandomEvents = () => renderAll();
       const result = {};
@@ -84,8 +167,10 @@ const { chromium } = require('playwright'),
       result.alumni = Academy.coaches().includes('校友');
       const cash = game.budget;
       Academy.hire(2, 1);
-      result.payroll = game.gradeCoaches[1].name.includes('校友') &&
-        game.getWeeklyFinances().payroll === 320 && game.budget === cash - 3600;
+      result.payroll =
+        game.gradeCoaches[1].name.includes('校友') &&
+        game.getWeeklyFinances().payroll === 320 &&
+        game.budget === cash - 3600;
       const s = game.students.at(-1);
       game.careerCompetitions.push({
         week: 105,
@@ -95,7 +180,7 @@ const { chromium } = require('playwright'),
       const before = game.budget;
       Academy.awards();
       Academy.awards();
-      result.grant = game.budget === before + 9000 && s.profile.titles.includes('金牌选手');
+      result.noExtraGrant = game.budget === before && s.profile.titles.includes('金牌选手');
       result.schools = Academy.ranking().length === 25;
       game.week = 157;
       const balance = game.budget;
@@ -103,8 +188,10 @@ const { chromium } = require('playwright'),
       getRandom = () => (once ? ((once = false), 0.999) : random());
       confirmAnnualIntake(1, true);
       getRandom = random;
-      result.failedOffer = game.budget === balance && !game.students.at(-1).scholarship &&
-        game.students.filter(s => s.entryYear === 3).length === 1;
+      result.failedOffer =
+        game.budget === balance &&
+        !game.students.at(-1).scholarship &&
+        game.students.filter((s) => s.entryYear === 3).length === 1;
       return result;
     });
     for (const [name, value] of Object.entries(checks)) assert(value, name);

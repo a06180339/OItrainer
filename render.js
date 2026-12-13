@@ -632,29 +632,58 @@ function renderAll(){
   }
   const actionContainer = document.querySelector('.action-cards');
   if (compNow) {
-    if (!document.getElementById('comp-only-action')) {
+    const existing = document.getElementById('comp-only-action');
+    const key = game.competitionKey(compNow);
+    if (existing?.dataset.contest !== key) {
+      existing?.remove();
       const compCard = document.createElement('div');
+      compCard.dataset.contest = key;
       compCard.className = 'action-card comp-highlight';
       compCard.id = 'comp-only-action'; compCard.setAttribute('role','button'); compCard.tabIndex = 0;
       compCard.innerHTML = `<div class="card-title">参加比赛【${compNow.name}】</div>`;
-      const enterContest = () => window.holdCompetitionModalNew(compNow);
+      const enterContest = team => window.holdCompetitionModalNew(compNow, team);
       compCard.onclick = () => {
         if(!compNow.open){ enterContest(); return; }
         const entry = getInvitationalEntry(game, compNow);
         const students = game.students.filter(s => s.active !== false);
-        const eligibleCount = students.filter(s => (entry.scores.get(s.name) ?? -1) >= entry.line).length;
-        showModal(`<h3>${compNow.name}${compNow.name === 'APIO' ? ' 中国区' : ' 冬令营营员测试'}</h3>
-          <p>本学年 ${entry.source} 推荐线 ${entry.line} 分 · ${eligibleCount} 人符合条件</p>
+        const eligible = students.filter(s => (entry.scores.get(s.name) ?? -1) >= entry.line);
+        const size = compNow.teamSize;
+        const label = size ? '三人团队赛' : compNow.name === 'APIO' ? '中国区' : '冬令营营员测试';
+        showModal(`<h3>${compNow.name} · ${label}</h3>
+          <p>本学年 ${entry.source} 推荐线 ${entry.line} 分 · ${eligible.length} 人符合条件</p>
+          <p>${compNow.days || 1} 天 · 共 ${compNow.numProblems} 题 · 满分 ${compNow.maxScore} 分</p>
+          ${size ? '<p>从达线学生中选 3 人，每题取三人最高分。全队按团体总分获奖，每人单独获得奖金。</p>' : ''}
           <ul id="invitational-entry-list"></ul>
           <button class="btn btn-ghost" id="skip-open-contest">跳过</button>
-          <button class="btn" id="enter-open-contest" ${eligibleCount ? '' : 'disabled'}>参赛</button>`);
+          <button class="btn" id="enter-open-contest">参赛</button>`);
+        const picks = new Set(eligible.slice(0, size));
+        const submit = $('enter-open-contest');
+        function updateEntry(){
+          submit.disabled = size ? picks.size !== size : eligible.length === 0;
+          if(size) submit.textContent = `组队参赛（${picks.size}/${size}）`;
+        }
         for(const student of students){
           const score = entry.scores.get(student.name);
           const item = document.createElement('li');
-          item.textContent = `${student.name} · ${score == null ? '无本学年成绩' : `${score} 分 · ${score >= entry.line ? '可参赛' : '未达线'}`}`;
+          const line = document.createElement('label');
+          if(size && eligible.includes(student)){
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'team-pick';
+            box.checked = picks.has(student);
+            box.onchange = () => {
+              if(box.checked) picks.add(student);
+              else picks.delete(student);
+              updateEntry();
+            };
+            line.append(box);
+          }
+          line.append(`${student.name} · ${score == null ? '无本学年成绩' : `${score} 分 · ${score >= entry.line ? '可参赛' : '未达线'}`}`);
+          item.append(line);
           $('invitational-entry-list').append(item);
         }
-        $('enter-open-contest').onclick = () => { closeModal(); enterContest(); };
+        updateEntry();
+        submit.onclick = () => { closeModal(); enterContest(size ? picks : undefined); };
         $('skip-open-contest').onclick = () => {
           game.completedCompetitions.add(game.competitionKey(compNow));
           saveGame(true);
@@ -1030,7 +1059,7 @@ function schoolExchangeUI(){
 }
 
 function holdMockContestUI(){
-  const officialContestOptions = COMPETITION_SCHEDULE.map((comp, idx) => 
+  const officialContestOptions = COMPETITION_SCHEDULE.map((comp, idx) => comp.officialOnly ? "" :
     `<option value="${idx}">${comp.name} (难度${comp.difficulty}, ${comp.numProblems}题)</option>`
   ).join('');
   
@@ -1052,7 +1081,7 @@ function holdMockContestUI(){
     <div><label class="block">比赛类型</label>
       <select id="mock-purchase">
         <option value="practice">OI 模拟（免费，4 道部分分题）</option>
-        <option value="0">网赛与邀请赛（免费）</option>
+        <option value="0">网赛（免费）</option>
         <option value="1">付费比赛（可选难度和tag）</option>
       </select>
     </div>
@@ -1110,13 +1139,6 @@ function holdMockContestUI(){
       const contestType = ONLINE_CONTEST_TYPES[typeIdx];
       
       $('mock-questions-container').innerHTML = `<div class="small">${contestType.numProblems} 题 · ${contestType.days || 1} 天 · ${contestType.minutes || 240} 分钟 / 天</div>`;
-      if(contestType.name === 'THUPC'){
-        const box = $('mock-questions-container');
-        box.innerHTML += '<p>选 3 人参赛，每题取三人最高分。其他学生本周不参赛。</p>' +
-          active.map((s,i)=>`<label><input class="team-pick" type="checkbox" value="${i}" ${i<3?'checked':''}>${s.name}　</label>`).join('');
-        box.onchange = () => $('mock-submit').disabled = box.querySelectorAll('.team-pick:checked').length !== 3;
-        box.onchange();
-      }
     }
   }
   
@@ -1220,10 +1242,6 @@ function holdMockContestUI(){
       }
     }
     
-    if(difficultyConfig.onlineContestType === 'THUPC'){
-      difficultyConfig.team = Array.from(document.querySelectorAll('.team-pick:checked'), el=>active[Number(el.value)]);
-      if(difficultyConfig.team.length !== 3) return;
-    }
     const cost = practiceCost();
     if(game.budget < cost * COST_MULTIPLIER || !active.length) return;
     closeModal();
@@ -1611,7 +1629,7 @@ function renderEndSummary(){
         careerHtml += `<div style="font-size:12px;color:#1976d2;font-weight:600">表现分: ${contestPerformance.toFixed(2)}</div>`;
         careerHtml += `</div>`;
         // IOI 为国际赛，不存在“晋级”概念；避免将其他国家/队伍的晋级数据计入本队统计
-        if (/^(IOI|NOI|WC|APIO)$/.test(rec.name)) {
+        if (rec.name === 'IOI' || CONTEST_MEDAL_REFERENCES[rec.name]) {
           // 统计奖牌数（如果有）并显示参赛人数及奖牌信息
           let gold = 0, silver = 0, bronze = 0;
           if (rec.entries && Array.isArray(rec.entries)) {
