@@ -148,11 +148,25 @@ const { chromium } = require('playwright'),
     const checks = await p.evaluate(() => {
       checkRandomEvents = () => renderAll();
       const result = {};
-      const probs = ContestStrategies.preferences(game.students[0]);
-      result.strategies =
-        probs.length === 8 &&
-        probs.every((x) => x.chance > 0) &&
-        Math.abs(probs.reduce((v, x) => v + x.chance, 0) - 1) < 1e-8;
+      // Force T1 to stall after earning partial credit, even for a focused student.
+      const { ContestSimulator, buildContestConfig } = CompetitionEngine;
+      const student = new Student('测试队员', 1, 1, 60);
+      student.talents = new Set(['稳扎稳打', '专注']);
+      student.speedFactor = 1;
+      for (const mock of [false, true]) {
+        const contest = buildContestConfig({ name: 'NOIP', numProblems: 4, maxScore: 400, difficulty: 500, mock });
+        const sim = new ContestSimulator(contest, [student], game);
+        const state = sim.students[0];
+        let repeated = false;
+        sim.attemptSubtask = (_, problem, subtask) => {
+          if (subtask.score <= problem.maxScore) repeated = true;
+          return problem.id !== 0 || problem.attempts === 1;
+        };
+        sim.advanceTicks(9);
+        const first = state.getProblem(0);
+        result['rotation' + mock] = !repeated && first.maxScore > 0 && !first.solved &&
+          state.getProblem(1).attempts > 0 && state.highlights.some(h => h.type === 'skip');
+      }
       game.budget = 100000;
       game.week = 105;
       game.lastIntakeYear = 1;

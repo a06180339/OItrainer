@@ -1886,7 +1886,7 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
 .academy { width:min(820px,94vw); max-height:88vh; box-sizing:border-box; border:0; border-radius:20px; padding:24px; color:#192d45; background:#fff }
 .academy form {float:right}
 .academy h2 {margin:0 0 18px}
-.academy nav,.academy-chips {display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px}
+.academy nav {display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px}
 .academy details,.grade-coach-list {padding:10px 0; border-bottom:1px solid #dbe5ed; line-height:1.8}
 summary {cursor:pointer}
 .academy .ours {background:#ddf9ee; font-weight:bold}
@@ -1894,7 +1894,6 @@ summary {cursor:pointer}
 .academy section { background:#f1f6fa; padding:16px; border-radius:12px; margin-bottom:6px }
 .academy svg {width:100%; color:#098478}
 .academy section:nth-child(even) svg {color:#6251c8}
-.academy-chips span {background:#e2f5ee; padding:6px 9px; font-size:13px; border-radius:8px}
 .academy::backdrop,.season .recruit-results::backdrop {background:#081328b8; backdrop-filter:blur(7px)}
 .season .recruit-results {width:min(1020px,95vw); color:white; background:radial-gradient(ellipse at 25% 0,#293c68,transparent 68%),#0a1429; border:1px solid #789bc662; border-radius:22px; padding:24px}
 .recruit-caption {font:600 11px monospace; color:#a7eddc; letter-spacing:.18em; margin-bottom:7px}

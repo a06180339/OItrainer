@@ -1097,7 +1097,7 @@ function holdMockContestUI(){
     <div id="mock-questions-container" style="margin-top:8px">
     </div>
     <div style="margin-top:12px">
-      <p class="small">学生按个人倾向独立抽取策略，可在校队中心查看概率。</p>
+      <p class="small">学生先浏览试题，没把握时尝试暴力拿分，卡题后会换题。</p>
     </div>
     <div class="modal-actions" style="margin-top:10px">
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
