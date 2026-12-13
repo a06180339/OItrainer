@@ -241,6 +241,7 @@ function trainStudentsWithTask(defaultTask, intensity, individualTasks) {
   for(const {student, task} of assignments){
     student.comfort = getStudentComfort(student);
     const pressureChange = getTrainingPressureChange(student, task, intensity);
+    Academy.trained(student);
     const trainingFactor = game.trainingMultiplier(student);
     const sickFactor = student.sick_weeks > 0 ? 0.7 : 1;
     const {boosts, multiplier} = applyTaskBoosts(student, task);
@@ -413,14 +414,14 @@ function outingTrainingWithSelection(difficulty_choice, province_choice, selecte
     }
 
     const outfitEffectMult = (typeof OUTFIT_EFFECT_MULTIPLIER !== 'undefined' ? OUTFIT_EFFECT_MULTIPLIER : 1.0);
-    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57));
+    const knowledge_gain = Math.round(uniformInt(knowledge_min, knowledge_max) * knowledge_modifier * outfitEffectMult * (Academy.built(6)?1.1:1) * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57));
     s.knowledge_ds += knowledge_gain; 
     s.knowledge_graph += knowledge_gain; 
     s.knowledge_string += knowledge_gain; 
     s.knowledge_math += knowledge_gain; 
     s.knowledge_dp += knowledge_gain;
     
-    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57);
+    const ability_gain = uniform(ability_min, ability_max) * ability_modifier * outfitEffectMult * (Academy.built(6)?1.1:1) * game.trainingMultiplier(s) * (game.seasonMode === 'classic' ? 0.75 : 0.57);
     s.thinking = (s.thinking || 0) + ability_gain;
     s.coding = (s.coding || 0) + ability_gain;
     s.mental = Math.min(100, s.mental + ability_gain * 0.5);
@@ -489,7 +490,8 @@ function runSelfStudy(){
       distracted.push(student.name);
       continue;
     }
-    const gain = getSelfStudyGain() * (student.sick_weeks > 0 ? 0.6 : 1) * game.trainingMultiplier(student);
+    Academy.trained(student);
+    const gain = (Academy.built(1)?1.12:1) * getSelfStudyGain() * (student.sick_weeks > 0 ? 0.6 : 1) * game.trainingMultiplier(student);
     for(const {name} of KP_OPTIONS) student.addKnowledge(name, gain);
   }
   const description = !active.length ? '本周没有在队学生。' : distracted.length
@@ -653,6 +655,7 @@ function weeklyUpdate(weeks=1){
     s.pressure = Math.min(100, s.pressure);
   }
   for(let i=0;i<weeks;i++){
+    Academy.advance();
     advanceSchoolExchange();
     const { income, expense, departedCoaches } = game.settleWeek();
     for(const grade of departedCoaches){
@@ -705,7 +708,8 @@ function weeklyUpdate(weeks=1){
             // 如果学生没有晋级资格，自动退队
             if(!hasQualification){
               qualificationLostStudents.push(s.name);
-              game.students.splice(i, 1);
+              s.active = false;
+              s.retiredWeek = game.week;
               try{ if(typeof s.triggerTalents === 'function'){ s.triggerTalents('quit', { reason: 'qualification_lost' }); } }catch(e){}
             }
           }
@@ -1029,6 +1033,7 @@ function restoreGame(o){
     student.initializeFactors(() => rng.next());
     return student;
   });
+  Academy.initialize();
   if(!game.awaitingAnnualIntake) retireSeniorStudents();
   const toSet = value => new Set(Array.isArray(value) ? value : Object.keys(value || {}).filter(key => value[key]));
   game.completedCompetitions = toSet(o.completedCompetitions);
@@ -1096,7 +1101,7 @@ function startFromStartPage(){
   }
   
   const mode = document.getElementById('start-mode').value;
-  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}`;
+  const url = `game.html?new=1&d=${diff}&p=${prov}&c=${count}&mode=${encodeURIComponent(mode)}&school=${document.getElementById("school-challenge").value}`;
   window.location.href = url;
 }
 
@@ -1120,7 +1125,10 @@ function getRecruitmentOdds(state) {
       }
     }
   }
-  const boost = Math.min(30, medalPoints);
+  if(state.schoolChallenge==='n' || state.schoolChallenge==='ur' && !state.schoolYear()){
+    return RECRUIT_TIERS.map(t=>({...t,chance:t.name===state.schoolChallenge.toUpperCase()?100:0}));
+  }
+  const boost = Math.min(30, medalPoints+(state.campus?.[3]?5:0));
   return RECRUIT_TIERS.map(tier => ({...tier, chance: tier.odds + tier.medalBonus * boost}));
 }
 
@@ -1170,18 +1178,21 @@ function retireSeniorStudents(){
   return retiring;
 }
 
-function confirmAnnualIntake(count){
+function confirmAnnualIntake(count, scholarship=false){
   if(!game.awaitingAnnualIntake || !Number.isInteger(count) || count < 1 || count > 8) return;
   game.annualIntake = count;
   const year = game.schoolYear();
   const retiring = retireSeniorStudents();
   game.qualification[year] = Object.fromEntries(COMPETITION_ORDER.map(name => [name, new Set()]));
   const odds = getRecruitmentOdds(game);
+  const special = scholarship ? Academy.sign() : null;
   const rookies = [];
   for(let i = 0; i < game.annualIntake; i++){
-    const student = createSchoolStudent(odds);
+    const student = createSchoolStudent(i===0 && special ? special : odds);
+    if(i===0 && special) student.scholarship=true;
     game.students.push(student);
     student.triggerTalents('game_start', {});
+    Academy.init(student);
     rookies.push(student);
   }
   game.lastIntakeYear = year;
@@ -1195,8 +1206,9 @@ function confirmAnnualIntake(count){
   showRecruitmentResults(rookies, `第 ${year + 1} 学年招生结果`);
 }
 
-function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake){
+function initGame(difficulty, province_choice, student_count, seasonMode = 'classic', allowRecruits = true, annualIntake, challenge){
   game = new GameState();
+  if(challenge && Object.hasOwn(Academy.challenges,challenge)) game.schoolChallenge=challenge;
   game.seasonMode = Object.hasOwn(SEASON_MODES, seasonMode) ? seasonMode : 'classic';
   game.annualIntake = clampInt(Number(annualIntake) || student_count, 1, 8);
   syncSeasonSchedule(game);
@@ -1226,7 +1238,7 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
   
   let recruitedStudents = [];
   try {
-    const recruitedData = allowRecruits && sessionStorage.getItem('oi_recruited_students');
+    const recruitedData = !game.schoolChallenge && allowRecruits && sessionStorage.getItem('oi_recruited_students');
     if(recruitedData){
       recruitedStudents = JSON.parse(recruitedData);
       sessionStorage.removeItem('oi_recruited_students');
@@ -1278,6 +1290,8 @@ function initGame(difficulty, province_choice, student_count, seasonMode = 'clas
     }
   }catch(e){ console.error('initGame trigger game_start talents failed', e); }
   
+  if(game.schoolChallenge==='poor') game.budget=3000;
+  Academy.initialize();
   log("初始化完成，开始游戏！");
 }
 
@@ -1355,7 +1369,9 @@ window.onload = ()=>{
         if(typeof setRandomSeed === 'function'){
           setRandomSeed(null);
         }
-        initGame(diff, prov, count, qs.get('mode'), true, qs.get('intake'));
+        const id=qs.get('school');
+        const mode=['dynasty','school'].includes(id)?'endless':id==='solo' && qs.get('mode')==='endless'?'calendar':qs.get('mode');
+        initGame(diff, prov, id==='solo'?1:id==='ur'?5:count, mode, true, qs.get('intake'),id);
       }
       
       saveGame(true);
@@ -1373,6 +1389,8 @@ window.onload = ()=>{
     document.getElementById('action-mock').onclick = ()=>{ holdMockContestUI(); };
     document.getElementById('action-outing').onclick = ()=>{ outingTrainingUI(); };
     document.getElementById('action-upgrade-facilities').onclick = showFacilityUpgradeModal;
+    document.getElementById('academy-open').onclick=()=>Academy.open();
+    document.getElementById('action-review').onclick=Academy.review;
     document.getElementById('action-grade-coach').onclick = gradeCoachesUI;
     document.getElementById('action-resign').onclick = ()=>{ resignUI(); };
     

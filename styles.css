@@ -1861,3 +1861,81 @@ body.comp-week .action-cards .action-card:not(#comp-only-action) {
 .training-student-assignments li select { flex: 1; min-width: 0; }
 #intensity-slider { display: block; width: min(100%, 240px); accent-color: var(--accent); }
 .student-factors { margin: 4px 0; }
+/* Season dashboard */
+.season { --accent:#126c68; --muted:#54687f; color:#192d45; background:radial-gradient(ellipse at 80% 0,#daefec,transparent 55%),#eff3f8; }
+.season .container { max-width:1220px; margin:8px auto; min-width:0 }
+.season header { padding:22px; background:linear-gradient(112deg,#112443,#174858 75%,#106761); color:white; border-radius:18px; box-shadow:0 10px 24px #172e511c }
+.season header>div:first-child { flex:none }
+.season header h1 { margin-bottom:12px; font-size:21px; letter-spacing:.04em }
+.season header .btn { background:#98f1cf; color:#103951; font-weight:700; border:1px solid transparent }
+.season header .btn-ghost { background:transparent; color:white; border-color:#ffffff60; padding:8px 12px }
+.season header .small { color:#e4f2fb; white-space:normal; line-height:1.55 }
+.season #header-next-competition { width:100%; color:#a0f4da; border-top:1px solid #ffffff27; padding-top:9px }
+.season .panel,.season .dialog { box-sizing:border-box; border:1px solid #dfe7ef; border-radius:16px; padding:18px; box-shadow:0 6px 24px #1f406509 }
+.season .student-box,.season .action-card { background:#fff; border:1px solid #dfe7ef; border-radius:12px; padding:14px; box-sizing:border-box; box-shadow:none }
+.season .student-box { background:linear-gradient(110deg,#f6f9fd,white 90%) }
+.season .student-header,.season .student-name,.season .knowledge-badges { flex-wrap:wrap; flex-shrink:1; min-width:0 }
+.season .action-card { position:relative; padding-left:28px; transition:background .16s,border .16s; text-align:left; color:inherit; font:inherit }
+.season .action-card::before { content:""; position:absolute; left:12px; top:19px; width:6px; height:12px; border-radius:6px; background:#19a382 }
+.season #action-resign::before { background:#dc7364 }
+.season .action-card:is(:hover,:focus-visible) { background:#f0fbf8; border-color:#34ab96 }
+.season .action-card[hidden] {display:none!important}
+.profile-link { background:none; color:var(--accent); border:0; cursor:pointer; padding:0; font:inherit; font-weight:700 }
+.profile-link:hover { text-decoration:underline }
+.academy-result {display:block; color:#117569; font-weight:600; margin-top:4px}
+.academy { width:min(820px,94vw); max-height:88vh; box-sizing:border-box; border:0; border-radius:20px; padding:24px; color:#192d45; background:#fff }
+.academy form {float:right}
+.academy h2 {margin:0 0 18px}
+.academy nav,.academy-chips {display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px}
+.academy details,.grade-coach-list {padding:10px 0; border-bottom:1px solid #dbe5ed; line-height:1.8}
+summary {cursor:pointer}
+.academy .ours {background:#ddf9ee; font-weight:bold}
+.academy-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:12px}
+.academy section { background:#f1f6fa; padding:16px; border-radius:12px; margin-bottom:6px }
+.academy svg {width:100%; color:#098478}
+.academy section:nth-child(even) svg {color:#6251c8}
+.academy-chips span {background:#e2f5ee; padding:6px 9px; font-size:13px; border-radius:8px}
+.academy::backdrop,.season .recruit-results::backdrop {background:#081328b8; backdrop-filter:blur(7px)}
+.season .recruit-results {width:min(1020px,95vw); color:white; background:radial-gradient(ellipse at 25% 0,#293c68,transparent 68%),#0a1429; border:1px solid #789bc662; border-radius:22px; padding:24px}
+.recruit-caption {font:600 11px monospace; color:#a7eddc; letter-spacing:.18em; margin-bottom:7px}
+.season .recruit-results-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,206px),1fr)); perspective:1600px; gap:14px}
+.season .recruit-results-grid li {--foil:#accaeb; position:relative; overflow:hidden; padding:16px; border-radius:14px; background:radial-gradient(ellipse at 50% 12%,color-mix(in srgb,var(--foil) 29%,transparent),transparent 58%),#121f38; border:1px solid var(--foil); box-shadow:inset 0 0 24px #fff1; animation:deal .62s cubic-bezier(.15,.8,.25,1) var(--delay) backwards}
+.season .recruit-results-grid li[data-tier="NR"] {--foil:#60e9bd}
+.season .recruit-results-grid li[data-tier="SR"] {--foil:#65bcff}
+.season .recruit-results-grid li[data-tier="SSR"] {--foil:#dca2ff}
+.season .recruit-results-grid li[data-tier="UR"] {--foil:#ffda80; box-shadow:inset 0 0 32px #ffbf5033,0 0 16px #f4ba4e36}
+.recruit-art {width:100%; height:104px; color:var(--foil); text-align:center}
+.recruit-art svg {height:100%; filter:drop-shadow(0 0 10px currentColor)}
+.season .recruit-results .recruit-tier {position:absolute; left:12px; top:12px; color:#101e31; background:var(--foil); font:bold italic 14px system-ui}
+.season .recruit-results-grid li::after {content:""; pointer-events:none; position:absolute; inset:0; background:linear-gradient(110deg,transparent 38%,#ffffff45,transparent 62%); transform:translateX(130%); animation:glint 1.1s calc(.3s + var(--delay)) backwards}
+.season .recruit-name {font-size:21px; letter-spacing:.07em}
+.season .recruit-results .small {color:#d9e7fa; line-height:1.65}
+.season .recruit-knowledge {border-top:1px solid #ffffff29; padding-top:8px}
+.season .recruit-talents {color:var(--foil); line-height:1.6}
+.season .recruit-results form {padding-top:10px}
+.offer {margin:14px 0; padding:14px; background:#edf8f6; border-radius:12px}
+.offer p {margin:4px 0}
+.season .student-details>div {min-width:0}
+.season .student-details>div>span:first-child {white-space:nowrap}
+.season .recruit-results .btn {background:#9df4d7; color:#0d2843; padding:10px 32px; font-weight:bold; box-shadow:0 3px 20px #0005}
+@keyframes deal {from{opacity:0;transform:translateY(25px) rotateY(88deg) scale(.93)}}
+@keyframes glint {from{transform:translateX(-130%)}}
+@media(prefers-reduced-motion:reduce){
+  .season .recruit-results-grid li,.season .recruit-results-grid li::after {animation:none}
+}
+@media(max-width:980px){
+  .season .container>.row {flex-direction:column!important; overflow:visible!important}
+  .season .container>.row>.col.panel {flex:1 1 auto!important; min-width:0!important; width:100%!important}
+  .season .action-cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+}
+@media(max-width:600px){
+  .season header {flex-direction:column; align-items:start; padding:16px}
+  .season .panel,.season .student-box,.academy {padding:12px}
+  .season .recruit-results {padding:14px}
+  .season .recruit-results-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .season .recruit-results-grid li {padding:9px}
+  .season .recruit-results .small {font-size:12px}
+  .recruit-art {height:70px;margin-top:22px}
+  .season .recruit-name {font-size:17px}
+  .season .recruit-results-grid li:only-child {grid-column:1/-1}
+}

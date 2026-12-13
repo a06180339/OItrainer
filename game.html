@@ -25,11 +25,12 @@
   })();
 </script>
 </head>
-<body>
+<body class="season">
 <div class="container">
   <header>
     <div>
       <h1>OI 教练模拟器</h1>
+      <button class="btn" id="academy-open">校队中心</button>
       <button class="btn btn-ghost" id="game-honours">荣誉档案</button>
     </div>
     <div class="topline">
@@ -168,8 +169,9 @@
         </div>
         <div class="action-card" id="action-mock" role="button" tabindex="0">
           <div class="card-title">模拟赛</div>
-          <div class="card-desc">进行内部模拟比赛，检验训练成果，训练能力</div>
+          <div class="card-desc">OI 模拟、CF / AtCoder 排位、THUPC 与冬令营</div>
         </div>
+        <button type="button" class="action-card" id="action-review" hidden><span class="card-title">赛后补题</span><span class="card-desc"></span></button>
         <div class="action-card" id="action-outing" role="button" tabindex="0">
           <div class="card-title">集训</div>
           <div class="card-desc">参加合适的外出集训，集中提升训练效率，</div>
@@ -231,6 +233,7 @@
 <script src="lib/contest-integration.js"></script>
 <script src="lib/national-team.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+<script src="lib/academy.js"></script>
 <script src="game.js"></script>
 <script src="render.js"></script>
 <script src="debug.js"></script>

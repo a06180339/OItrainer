@@ -345,7 +345,10 @@ function renderAll(){
   $('info-season-weeks').textContent = plannedWeeks;
   $('footer-season-weeks').textContent = plannedWeeks;
   const challengeGoal = $('noip-challenge-goal');
-  challengeGoal.hidden = !game.noipChallenge;
+  $('action-review').hidden=!game.lastReview?.rows.length;
+  $('action-review').querySelector('.card-desc').textContent=game.lastReview?.name||'';
+  challengeGoal.hidden = !game.noipChallenge && !game.schoolChallenge;
+  if(game.schoolChallenge) challengeGoal.textContent=Academy.challenges[game.schoolChallenge]+(game.challengeWon?' · 已完成':' · 进行中');
   if(game.noipChallenge){
     challengeGoal.textContent = `NOIP 三周冲刺 · 目标 ${NOIP_CHALLENGE.minimumPasses} 人晋级，并保住全部 ${game.initial_students} 名队员。`;
   }
@@ -502,7 +505,7 @@ function renderAll(){
         </div>
       </div>
       
-      <div class="small student-factors">训练 ×${(s.trainingFactor ?? 1).toFixed(2)}
+      <div class="small student-factors"><button class="profile-link" onclick="Academy.open(0,${game.students.indexOf(s)})">档案与 Rating ↗</button>　训练 ×${(s.trainingFactor ?? 1).toFixed(2)}
         · 解题速度 ×${(s.speedFactor ?? 1).toFixed(2)} · 比赛发挥 ×${(s.performanceFactor ?? 1).toFixed(2)}</div>
       <div class="student-details" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:6px;">
@@ -699,11 +702,12 @@ function showAnnualIntakeModal(){
       ${odds.map(({name, chance, talents}) => `<li><strong class="recruit-tier" data-tier="${name}">${name}</strong>
         <span>${Number(chance.toFixed(1))}%</span><small>${talents} 个天赋</small></li>`).join('')}
     </ul>
+    ${Academy.scholarshipUI()}
     <label for="annual-intake">本届招收高一选手</label>
     <select id="annual-intake">${options}</select>
     <div class="modal-actions"><button class="btn" id="annual-intake-confirm">确认并抽卡</button></div>`);
   $('annual-intake').focus();
-  $('annual-intake-confirm').onclick = () => confirmAnnualIntake(Number($('annual-intake').value));
+  $('annual-intake-confirm').onclick = () => confirmAnnualIntake(Number($('annual-intake').value),$('scholarship')?.checked);
 }
 
 function showRecruitmentResults(students, title, onClose) {
@@ -711,6 +715,7 @@ function showRecruitmentResults(students, title, onClose) {
   dialog.className = 'recruit-results';
   dialog.setAttribute('aria-labelledby', 'recruit-results-title');
   dialog.innerHTML = `
+    <div class="recruit-caption">OI　/　ACADEMY　　✦　　新 生 签 约</div>
     <h2 id="recruit-results-title"></h2>
     <ul class="recruit-results-grid"></ul>
     <form method="dialog"><button class="btn" autofocus>继续</button></form>`;
@@ -719,13 +724,20 @@ function showRecruitmentResults(students, title, onClose) {
   for(const student of students){
     const card = document.createElement('li');
     card.dataset.tier = student.recruitTier;
-    card.innerHTML = `<span class="recruit-tier" data-tier="${student.recruitTier}">${student.recruitTier}</span>
+    card.style.setProperty('--delay',cards.children.length*115+'ms');
+    card.innerHTML = `<div class="recruit-art" aria-hidden="true">
+      <svg viewBox="0 0 160 108"><g stroke="currentColor" fill="none">
+      <path d="M12 69L48 25 101 13 145 56 105 93 48 84Z M48 25L105 93 101 13 48 84 145 56 12 69"/>
+      <circle cx="80" cy="54" r="44" stroke-dasharray="2 5"/></g>
+      <path fill="currentColor" d="M80 9L90 43 123 54 90 65 80 99 70 65 37 54 70 43Z"/>
+      <path fill="#fff" d="M80 32L84 50 99 54 84 58 80 76 76 58 61 54 76 50Z"/>
+      </svg></div><span class="recruit-tier" data-tier="${student.recruitTier}">${student.recruitTier}</span>
       <strong class="recruit-name"></strong>
       <div class="small">思维 ${Math.round(student.thinking)} · 代码 ${Math.round(student.coding)} · 心理 ${Math.round(student.mental)}</div>
       <div class="small recruit-knowledge">${KP_OPTIONS.map(({name}) =>
         `<span>${name} ${student.getKnowledgeByType(name)}</span>`).join('')}</div>
       <small class="recruit-talents"></small>`;
-    card.querySelector('.recruit-name').textContent = student.name;
+    card.querySelector('.recruit-name').textContent = student.name+(student.scholarship?' · 特招':'');
     card.querySelector('.recruit-talents').textContent = student.talents.size ? Array.from(student.talents).join('、') : '暂无天赋';
     cards.append(card);
   }
@@ -970,14 +982,15 @@ function gradeCoachesUI(){
     if(student.active !== false) counts[game.studentGrade(student)]++;
   }
   showModal(`<h3>年级教练</h3>
-    <p>每个年级可聘一名教练，该年级做题训练、自习、集训和校际活动收益 +${bonus}%。教练管理年级，学生升学后按新年级享受增益。</p>
+    ${Academy.coaches()}
+    <p>以下为常规教练。每个年级可聘一名教练，该年级做题训练、自习、集训和校际活动收益 +${bonus}%。教练管理年级，学生升学后按新年级享受增益。</p>
     <p>签约费 ¥${hireCost.toLocaleString()}，每人每周工资 ¥${salary.toLocaleString()}。教练工资计入每周开支，工资不足时教练会离任。</p>
     <p>当前经费 ¥${Math.floor(game.budget).toLocaleString()} · 每周教练工资 ¥${payroll.toLocaleString()}</p>
     <ul class="grade-coach-list">${['一','二','三'].map((label, index) => {
       const grade = index + 1;
       const hired = game.gradeCoaches[grade];
       const available = counts[grade] && game.budget >= GRADE_COACH.hireCost * COST_MULTIPLIER;
-      return `<li><div><strong>高${label}</strong> · ${counts[grade]} 名队员 · ${hired ? '已聘教练' : '暂无教练'}</div>
+      return `<li><div><strong>高${label}</strong> · ${counts[grade]} 名队员 · ${hired?.name || (hired ? '已聘教练' : '暂无教练')}</div>
         <button class="btn ${hired ? 'btn-ghost' : ''}" data-grade="${grade}" data-hire="${!hired}" ${!hired && !available ? 'disabled' : ''}>${hired ? '解聘' : '聘请'}</button></li>`;
     }).join('')}</ul>
     <button class="btn btn-ghost" id="grade-coach-close">关闭</button>`);
@@ -992,7 +1005,7 @@ function gradeCoachesUI(){
 
 function selfStudyUI(){
   showModal(`<h3>自习（1 周）</h3>
-    <p>有效自习时，五类知识各增加 ${getSelfStudyGain()} 点。生病时收益降低，划水则为 0。</p>
+    <p>有效自习时，五类知识基础增幅各 ${getSelfStudyGain()} 点，实际受训练因子、成长和教练等加成影响。生病时收益降低，划水则为 0。</p>
     <button class="btn btn-ghost" onclick="closeModal()">取消</button>
     <button class="btn" id="study-confirm">开始自习 · 免费</button>`);
   $('study-confirm').onclick = () => {
@@ -1039,7 +1052,7 @@ function holdMockContestUI(){
     <div><label class="block">比赛类型</label>
       <select id="mock-purchase">
         <option value="practice">OI 模拟（免费，4 道部分分题）</option>
-        <option value="0">网赛（免费）</option>
+        <option value="0">网赛与邀请赛（免费）</option>
         <option value="1">付费比赛（可选难度和tag）</option>
       </select>
     </div>
@@ -1055,14 +1068,7 @@ function holdMockContestUI(){
     <div id="mock-questions-container" style="margin-top:8px">
     </div>
     <div style="margin-top:12px">
-      <label class="block" for="mock-coached-student">给一名学生定赛前策略</label>
-      <select id="mock-coached-student"><option value="">自主发挥</option></select>
-      <select id="mock-strategy" aria-label="赛前策略" hidden>
-        <option value="partial">先拿部分分</option>
-        <option value="rotate">卡题就换</option>
-        <option value="review">留时间检查</option>
-      </select>
-      <p class="small muted" id="mock-strategy-description" hidden></p>
+      <p class="small">学生按个人倾向独立抽取策略，可在校队中心查看概率。</p>
     </div>
     <div class="modal-actions" style="margin-top:10px">
       <button class="btn btn-ghost" onclick="closeModal()">取消</button>
@@ -1103,29 +1109,18 @@ function holdMockContestUI(){
       const typeIdx = parseInt($('mock-contest-type').value);
       const contestType = ONLINE_CONTEST_TYPES[typeIdx];
       
-      $('mock-questions-container').innerHTML = `<div class="small">网赛共 ${contestType.numProblems} 题</div>`;
+      $('mock-questions-container').innerHTML = `<div class="small">${contestType.numProblems} 题 · ${contestType.days || 1} 天 · ${contestType.minutes || 240} 分钟 / 天</div>`;
+      if(contestType.name === 'THUPC'){
+        const box = $('mock-questions-container');
+        box.innerHTML += '<p>选 3 人参赛，每题取三人最高分。其他学生本周不参赛。</p>' +
+          active.map((s,i)=>`<label><input class="team-pick" type="checkbox" value="${i}" ${i<3?'checked':''}>${s.name}　</label>`).join('');
+        box.onchange = () => $('mock-submit').disabled = box.querySelectorAll('.team-pick:checked').length !== 3;
+        box.onchange();
+      }
     }
   }
   
   updateQuestions();
-
-  for(const [index, student] of active.entries()){
-    $('mock-coached-student').add(new Option(student.name, index));
-  }
-
-  function updateCoaching(){
-    const enabled = $('mock-coached-student').value !== '';
-    $('mock-strategy').hidden = !enabled;
-    const hint = $('mock-strategy-description');
-    hint.hidden = !enabled;
-    hint.textContent = {
-      partial: '部分分赛制里，优先把当天各题的暴力解交上去。',
-      rotate: '同一道题卡到 30 分钟，就先看看其他题。',
-      review: '最后 30 分钟优先复查已有分数的题，降低挂分风险。'
-    }[$('mock-strategy').value];
-  }
-  $('mock-coached-student').onchange = updateCoaching;
-  $('mock-strategy').onchange = updateCoaching;
 
   $('mock-purchase').onchange = updateQuestions;
   $('mock-difficulty').onchange = updateQuestions;
@@ -1145,7 +1140,7 @@ function holdMockContestUI(){
       card.style.borderRadius = '8px';
       card.style.cursor = 'pointer';
       card.style.minWidth = '120px';
-      card.innerHTML = `<div style="font-weight:600">${t.displayName}</div><div class="small muted">${t.numProblems}题</div>`;
+      card.innerHTML = `<div style="font-weight:600">${t.displayName}</div><div class="small muted">${t.numProblems}题 ${/^(Codeforces|Atcoder)/.test(t.name) ? '· Rated' : ''}</div>`;
       card.addEventListener('click', ()=>{
         grid.querySelectorAll('.option-card.selected').forEach(c=>c.classList.remove('selected'));
         card.classList.add('selected');
@@ -1208,7 +1203,7 @@ function holdMockContestUI(){
         typeIdx: typeIdx,
         difficulty: contestType.difficulty,
         name: contestType.displayName,
-        onlineContestType: contestType.name,
+        onlineContestType: contestType.name, days:contestType.days, minutesPerDay:contestType.minutes,
         numProblems: contestType.numProblems
       };
       numProblems = contestType.numProblems;
@@ -1225,8 +1220,10 @@ function holdMockContestUI(){
       }
     }
     
-    const student = active[$('mock-coached-student').value];
-    if(student) difficultyConfig.coaching = {student, strategy: $('mock-strategy').value};
+    if(difficultyConfig.onlineContestType === 'THUPC'){
+      difficultyConfig.team = Array.from(document.querySelectorAll('.team-pick:checked'), el=>active[Number(el.value)]);
+      if(difficultyConfig.team.length !== 3) return;
+    }
     const cost = practiceCost();
     if(game.budget < cost * COST_MULTIPLIER || !active.length) return;
     closeModal();
@@ -1281,6 +1278,7 @@ function entertainmentUI(){
     closeModal();
       for(let s of game.students){
         if(!s || s.active === false) continue;
+        if(Academy.built(7)) s.pressure=Math.max(0,s.pressure-3);
         if(opt.id === 1){
           s.mental += uniform(3,7); var oldP = s.pressure; s.pressure = Math.max(0, s.pressure - uniform(30,45)); var newP = s.pressure;
         } else if(opt.id === 2){
